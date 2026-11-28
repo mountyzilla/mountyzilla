@@ -10,7 +10,7 @@
 // @exclude     *mh2.mh.raistlin.fr*
 // @exclude     *mhp.mh.raistlin.fr*
 // @exclude     *mzdev.mh.raistlin.fr*
-// @version     1.7.49
+// @version     1.7.50
 // @grant GM_getValue
 // @grant GM_deleteValue
 // @grant GM_setValue
@@ -36,7 +36,7 @@
  *  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA  *
  *******************************************************************************/
 
-var MZ_latest = '1.7.49';
+var MZ_latest = '1.7.50';
 var MZ_changeLog = [
     "V1.7.49 \t\t 20/11/2026",
     "	- lien vers vue2D Gorzak",
@@ -11826,7 +11826,6 @@ class MZ_cVueExterne {
     static vueGorzak() {
         try {
             let otherTab = window.open(URL_vue_Gorzak, 'Gorzak2D');
-            console.log(`après open ${URL_vue_Gorzak}`, otherTab);
             let callback =function(event) {
               //console.log(event);
               // Always verify the sender's origin
@@ -12689,13 +12688,12 @@ class MZ_cVueJSON {
         this.map_id_objets = {}; // k,v: id, index array objets
         for (let idx = 0; idx < this.MH_json.length; idx++) {
             let oMH_JSON = this.MH_json[idx];
-            let oLigne;
-            oLigne = new this.cLigneClass();
+            let oLigne = new this.cLigneClass();
             // trouver le tr correspondant
             let eTr = rows[idx];
             if (eTr) {
                 let idMH = parseInt(oMH_JSON.value.id);
-                oLigne.init(this, idMH, eTr);
+                oLigne.init(this, idMH, eTr, oMH_JSON);
                 this.objets.push(oLigne);
                 this.map_id_objets[idMH] = idx;
             }
@@ -13121,13 +13119,15 @@ class MZ_cLigneVue {
     distH;
     distV;
     dist;
+    infoMH;
 
-    init(MZ_oVueJSON, id, eTr) {	// fonction qui peut être surchargée
-        this.initGenerique(MZ_oVueJSON, id, eTr);
+    init(MZ_oVueJSON, id, eTr, oMH_JSON) {	// fonction qui peut être surchargée
+        this.initGenerique(MZ_oVueJSON, id, eTr, oMH_JSON);
     }
 
-    initGenerique(MZ_oVueJSON, id, eTr) {
+    initGenerique(MZ_oVueJSON, id, eTr, oMH_JSON) {
         this.id = id;
+        this.infoMH = oMH_JSON;
         this.eltTr = eTr;
         this.eltTdDist = eTr.cells[MZ_oVueJSON.indxTdDist];
         if (MZ_cVueJSON.hvDist == undefined) {
@@ -13640,8 +13640,8 @@ class MZ_cLigneTroll extends MZ_cLigneVue {
     eltEnvoi;
     idGuilde;
 
-    init(MZ_oVueJSON, id, eTr) {   // cas trolls
-        this.initGenerique(MZ_oVueJSON, id, eTr);
+    init(MZ_oVueJSON, id, eTr, oMH_JSON) {   // cas trolls
+        this.initGenerique(MZ_oVueJSON, id, eTr, oMH_JSON);
         this.eltTdGuilde = eTr.cells[MZ_oVueJSON.indxTdGuilde];
         this.eltTdNiv = eTr.cells[MZ_oVueJSON.indxTdNiv];
         this.eltTdRace = eTr.cells[MZ_oVueJSON.indxTdRace];
