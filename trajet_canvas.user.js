@@ -7,7 +7,7 @@
 // @include */mountyhall/MH_Play/Play_vue.php*
 // @include */mountyhall/MH_Lieux/Lieu_Description.php*
 // @downloadURL https://greasyfork.org/scripts/23887-trajet-des-gowap-mkii/code/Trajet%20des%20gowap%20MkII.user.js
-// @version 2.51
+// @version 2.52
 // @description Trajet des gowaps
 // @grant GM_getValue
 // @grant GM_setValue
@@ -15,7 +15,6 @@
 // ==/UserScript==
 
 // À faire
-//	tenir compte de la profondeur pour la détection des collisions gowap-trou (voir calc_inter())
 //	réécrire en mode objet
 
 //let MY_DEBUG = true;
@@ -770,28 +769,13 @@ try { // ajout par Vapulabehemot (82169) le 30/08/2013
 		function trace_trou() {
 			document.getElementById("carte_trajet").style.height = (200*TC_coeff+2*decalv+10)+"px";
 			let dessin = document.getElementById("trou");
-			dessin.width = 200*TC_coeff+2*decalh;
-			dessin.height = 200*TC_coeff+2*decalv;
-			if (dessin.getContext){
-				let  ctx = dessin.getContext('2d');
-
-				//repere
-				ctx.beginPath();
-				dessine_svg(ctx, [[0,100*TC_coeff+decalh, decalv], [1,100*TC_coeff+decalh, 200*TC_coeff+decalv], [0,decalh, 100*TC_coeff+decalv], [1,200*TC_coeff+decalh, 100*TC_coeff+decalv]]);
-				ctx.stroke();
-				ctx.strokeRect(decalh, decalv, TC_coeff*200, TC_coeff*200);
-
-				//trous
-				ctx.fillStyle = couleur_trou;
-				for(let i in position_trous) {
-					ctx.beginPath();
-					ctx.arc(coord_x(position_trous[i][0]), coord_y(position_trous[i][1]), TC_coeff*position_trous[i][3], 0, Math.PI*2,  true);
-					ctx.fill();
-				}
-			}
+            trace_trou_any(dessin);
 		}
 		function trace_trou_fav() {
 			let dessin = haut.getElementById("trou_fav");
+            trace_trou_any(dessin);
+		}
+		function trace_trou_any(dessin) {
 			dessin.width = 200*TC_coeff+2*decalh;
 			dessin.height = 200*TC_coeff+2*decalv;
 
@@ -809,9 +793,9 @@ try { // ajout par Vapulabehemot (82169) le 30/08/2013
 
 				//trous
 				ctx.fillStyle = "rgb(200,0,0)";
-				for(let i in position_trous) {
+				for(let trou of position_trous) {
 					ctx.beginPath();
-					ctx.arc(coord_x(position_trous[i][0]), coord_y(position_trous[i][1]), TC_coeff*position_trous[i][3], 0, Math.PI*2,  true);
+					ctx.arc(coord_x(trou[0]), coord_y(trou[1]), TC_coeff*trou[3], 0, Math.PI*2,  true);
 					ctx.fill();
 				}
 			}
@@ -1084,14 +1068,12 @@ try { // ajout par Vapulabehemot (82169) le 30/08/2013
 
 			document.getElementById("bulle_haut_gow").innerHTML = "x = "+Math.round(xcase)+", y = "+Math.round(ycase);
 			let desc = document.getElementById("bulle_desc_gow");
-			desc.innerHTML = "";
-			for(let i in position_trous) {
-				dist = (xcase-position_trous[i][0])*(xcase-position_trous[i][0])+(ycase-position_trous[i][1])*(ycase-position_trous[i][1])-position_trous[i][2]
-				if(dist <= 0) {
-					desc.appendChild(document.createTextNode(" Trous de Météorite : n=-1 -> n="+position_trous[i][4]));
-					desc.appendChild(document.createElement("br"));
-					break;
-				}
+			while (desc.firstChild) desc.removeChild(desc.firstChild);
+            let nTrou = isTrouTrajetCanvas(xcase, ycase, 0);
+            //console.log(`afficher_position isTrou(${xcase}, ${ycase})=>${nTrou}`);
+            if (nTrou) {
+                desc.appendChild(document.createTextNode(" Trous de Météorite : n=-1 -> n="+nTrou));
+                desc.appendChild(document.createElement("br"));
 			}
 
 			document.getElementById("surligne").style.cursor = "";
@@ -1194,14 +1176,12 @@ try { // ajout par Vapulabehemot (82169) le 30/08/2013
 
 			haut.getElementById("bulle_haut_gow").innerHTML = "x = "+Math.round(xcase)+", y = "+Math.round(ycase);
 			let desc = haut.getElementById("bulle_desc_gow");
-			desc.innerHTML = "";
-			for(let i in position_trous) {
-				dist = (xcase-position_trous[i][0])*(xcase-position_trous[i][0])+(ycase-position_trous[i][1])*(ycase-position_trous[i][1])-position_trous[i][2]
-				if(dist <= 0) {
-					desc.appendChild(document.createTextNode(" Trous de Météorite : n=-1 -> n="+position_trous[i][4]));
-					desc.appendChild(document.createElement("br"));
-					break;
-				}
+			while (desc.firstChild) desc.removeChild(desc.firstChild);
+            let nTrou = isTrouTrajetCanvas(xcase, ycase, 0);
+            //console.log(`afficher_fav isTrou(${xcase}, ${ycase})=>${nTrou}`);
+            if (nTrou) {
+                desc.appendChild(document.createTextNode(" Trous de Météorite : n=-1 -> n="+nTrou));
+                desc.appendChild(document.createElement("br"));
 			}
 
 			for(let i=0; i<nb_fav; i++) {
@@ -1239,15 +1219,14 @@ try { // ajout par Vapulabehemot (82169) le 30/08/2013
 			bulle.style.visibility = 'visible';
 			document.getElementById("bulle_haut_gow").innerHTML = "x = "+Math.round(xcase)+", y = "+Math.round(ycase);
 			let desc = document.getElementById("bulle_desc_gow");
-			desc.innerHTML = "";
-			for(let i in position_trous) {
-				let dist = (xcase-position_trous[i][0])*(xcase-position_trous[i][0])+(ycase-position_trous[i][1])*(ycase-position_trous[i][1])-position_trous[i][2]
-				if(dist <= 0) {
-					desc.appendChild(document.createTextNode(" Trous de Météorite : n=-1 -> n="+position_trous[i][4]));
-					desc.appendChild(document.createElement("br"));
-					break;
-				}
+			while (desc.firstChild) desc.removeChild(desc.firstChild);
+            let nTrou = isTrouTrajetCanvas(xcase, ycase, 0);
+            //console.log(`afficher_position_suivant isTrou(${xcase}, ${ycase})=>${nTrou}`);
+            if (nTrou) {
+                desc.appendChild(document.createTextNode(" Trous de Météorite : n=-1 -> n="+nTrou));
+                desc.appendChild(document.createElement("br"));
 			}
+
 			xcase = Math.round(xcase);
 			ycase = Math.round(ycase);
 			//console.log(`trajet_canvas afficher_position_suivant typeof suivants = ${typeof suivants}`);
@@ -1286,14 +1265,14 @@ try { // ajout par Vapulabehemot (82169) le 30/08/2013
 			document.getElementById("bulle_haut_gow").innerHTML = "x = "+Math.round(xcase)+", y = "+Math.round(ycase);
 			let desc = document.getElementById("bulle_desc_gow");
 			desc.innerHTML = "";
-			for(let i in position_trous) {
-				dist = (xcase-position_trous[i][0])*(xcase-position_trous[i][0])+(ycase-position_trous[i][1])*(ycase-position_trous[i][1])-position_trous[i][2]
-				if(dist <= 0) {
-					desc.appendChild(document.createTextNode(" Trous de Météorite : n=-1 -> n="+position_trous[i][4]));
-					desc.appendChild(document.createElement("br"));
-					break;
-				}
+			while (desc.firstChild) desc.removeChild(desc.firstChild);
+            let nTrou = isTrouTrajetCanvas(xcase, ycase, 0);
+            //console.log(`afficher_teleport isTrou(${xcase}, ${ycase})=>${nTrou}`);
+            if (nTrou) {
+                desc.appendChild(document.createTextNode(" Trous de Météorite : n=-1 -> n="+nTrou));
+                desc.appendChild(document.createElement("br"));
 			}
+
 			xcase = Math.round(xcase);
 			ycase = Math.round(ycase);
 		}
@@ -1697,7 +1676,7 @@ try { // ajout par Vapulabehemot (82169) le 30/08/2013
 			let ligne_v = new Array();
 			let ligne_d = new Array();
 			let ref = depart;
-			let dx, dy, dh, signe, x_inter, y_inter, d, nb_dla, danger, text_dist, noeuds;
+			let noeuds;
 			let distances = [[0, 0]];
 			if(choix_ini) {
 				noeuds = etapes_tt;
@@ -1711,55 +1690,57 @@ try { // ajout par Vapulabehemot (82169) le 30/08/2013
 
 			let nb_etape = noeuds.length;
 			for(let i=0; i<nb_etape; i++) {
-				dx = noeuds[i][0] - ref[0];
-				dy = noeuds[i][1] - ref[1];
-				dh = Math.max(Math.abs(dx), Math.abs(dy));
+				let dx = noeuds[i][0] - ref[0];
+				let dy = noeuds[i][1] - ref[1];
+				let dh = Math.max(Math.abs(dx), Math.abs(dy));
+				let danger = isTrouTrajetCanvas(noeuds[i][0],noeuds[i][1],noeuds[i][2]);
+                /* inutile. Depuis beaucoup d'années, les Gowaps contournent les trous si la destination n'est pas dans un trou
 				danger = false; chute = new Array();
 				if(dx == 0) {
 					ligne_v.push([i, ref[0], Math.min(noeuds[i][1], ref[1]), Math.max(noeuds[i][1], ref[1])]);
-					danger = calc_inter(noeuds[i][0],Math.min(noeuds[i][1], ref[1]),0,1,dh);
+					//danger = calc_inter(noeuds[i][0],Math.min(noeuds[i][1], ref[1]),0,1,dh);
 				}
 				else if(dy == 0) {
 					ligne_h.push([i, Math.min(noeuds[i][0], ref[0]), Math.max(noeuds[i][0], ref[0]), ref[1]]);
-					danger = calc_inter(Math.min(noeuds[i][0], ref[0]),noeuds[i][1],1,0,dh);
+					//danger = calc_inter(Math.min(noeuds[i][0], ref[0]),noeuds[i][1],1,0,dh);
 				}
 				else if(dx == dy) {
-					signe = (dx*dy > 0)? 1:-1;
+					let signe = (dx*dy > 0)? 1:-1;
 					ligne_d.push([i, signe, Math.min(noeuds[i][0], ref[0]), Math.max(noeuds[i][0], ref[0]), ref[1]-signe*ref[0]]);
 					if(dx < 0) {
-						danger = calc_inter(noeuds[i][0],noeuds[i][1],1,signe,dh);
+						//danger = calc_inter(noeuds[i][0],noeuds[i][1],1,signe,dh);
 					}
 					else {
-						danger = calc_inter(ref[0],ref[1],1,signe,dh);
+						//danger = calc_inter(ref[0],ref[1],1,signe,dh);
 					}
 				}
 				else {
 					if (Math.abs(dx) < Math.abs(dy)) {
-						x_inter = noeuds[i][0];
-						y_inter = (dy<0)? ref[1]-Math.abs(dx):ref[1]+Math.abs(dx);
+						let x_inter = noeuds[i][0];
+						let y_inter = (dy<0)? ref[1]-Math.abs(dx):ref[1]+Math.abs(dx);
 						ligne_v.push([i, x_inter, Math.min(noeuds[i][1], y_inter), Math.max(noeuds[i][1], y_inter)]);
-						danger = calc_inter(x_inter,Math.min(noeuds[i][1],y_inter),0,1,Math.abs(noeuds[i][1]-y_inter));
+						//danger = calc_inter(x_inter,Math.min(noeuds[i][1],y_inter),0,1,Math.abs(noeuds[i][1]-y_inter));
 					}
 					else {
-						x_inter = (dx>0)? ref[0]+Math.abs(dy):ref[0]-Math.abs(dy);
-						y_inter = noeuds[i][1];
+						let x_inter = (dx>0)? ref[0]+Math.abs(dy):ref[0]-Math.abs(dy);
+						let y_inter = noeuds[i][1];
 						ligne_h.push([i, Math.min(noeuds[i][0], x_inter), Math.max(noeuds[i][0], x_inter), y_inter]);
-						danger = calc_inter(Math.min(noeuds[i][0],x_inter),y_inter,1,0,Math.abs(noeuds[i][0]-x_inter));
+						//danger = calc_inter(Math.min(noeuds[i][0],x_inter),y_inter,1,0,Math.abs(noeuds[i][0]-x_inter));
 					}
-					signe = (dx*dy > 0)? 1:-1;
+					let signe = (dx*dy > 0)? 1:-1;
 					ligne_d.push([i, signe, Math.min(x_inter, ref[0]), Math.max(x_inter, ref[0]), ref[1]-signe*ref[0]]);
 					if(dx < 0) {
-						danger = danger || calc_inter(x_inter,y_inter,1,signe,Math.abs(x_inter-ref[0]));
+						//danger = danger || calc_inter(x_inter,y_inter,1,signe,Math.abs(x_inter-ref[0]));
 					}
 					else {
-						danger = danger || calc_inter(ref[0],ref[1],1,signe,Math.abs(x_inter-ref[0]));
+						//danger = danger || calc_inter(ref[0],ref[1],1,signe,Math.abs(x_inter-ref[0]));
 					}
-
 				}
+                /* */
 				if(danger) {
 					document.getElementById("danger_"+i).style.visibility = "visible";
 					trace_trajet(couleur_danger, "danger", ref, [noeuds[i]], false);
-
+                    /* inutile, chute est toujours vide
 					if (dessin.getContext){
 						let ctx = dessin.getContext('2d');
 						ctx.fillStyle = couleur_chute;
@@ -1769,6 +1750,7 @@ try { // ajout par Vapulabehemot (82169) le 30/08/2013
 							ctx.fill();
 						}
 					}
+                    /* */
 				}
 				else {
 					let elt = document.getElementById("danger_"+i);
@@ -1777,16 +1759,16 @@ try { // ajout par Vapulabehemot (82169) le 30/08/2013
 				}
 
 				if (document.getElementById("dist_"+i)) {
-					d = Math.max(dh, Math.abs(ref[2] - noeuds[i][2]));
-					nb_dla = Math.ceil(parseFloat(d)/parseFloat(typ_gow));
+					let d = Math.max(dh, Math.abs(ref[2] - noeuds[i][2]));
+					let nb_dla = Math.ceil(parseFloat(d)/parseFloat(typ_gow));
 					if(i==0) {
-						text_dist = "Distance : "+d+", DLA : "+nb_dla;
+						let text_dist = "Distance : "+d+", DLA : "+nb_dla;
 						if(dla) { text_dist += ", durée : "+format_tps(parseFloat(nb_dla)*dla); }
 						document.getElementById("dist_"+i).innerHTML = text_dist;
 						distances[i+1] = ([d+distances[i][0], nb_dla+distances[i][1]]);
 					}
 					else {
-						text_dist = "Distance : "+d+" / total : "+(d+distances[i][0])+", DLA : "+nb_dla+" / "+(nb_dla+distances[i][1]);
+						let text_dist = "Distance : "+d+" / total : "+(d+distances[i][0])+", DLA : "+nb_dla+" / "+(nb_dla+distances[i][1]);
 						if(dla) { text_dist += ", durée : "+format_tps(parseFloat(nb_dla)*dla)+" / "+format_tps(parseFloat(nb_dla+distances[i][1])*dla); }
 						document.getElementById("dist_"+i).innerHTML = text_dist;
 						distances[i+1] = ([d+distances[i][0], nb_dla+distances[i][1]]);
@@ -1796,16 +1778,17 @@ try { // ajout par Vapulabehemot (82169) le 30/08/2013
 				ref = noeuds[i];
 			}
 		}
+        /* n'est plus appelé
 		function calc_inter(x0,y0,px,py,tmax) {
             // px et py (pas) valent -1, 0 ou 1
             // tmax est la "longueur" (max de deltaX et deltaY
 			let res = false, a = 0, b = 0, c = 0, delta = 0, t0 = 0, t1 = 0;
 			//window.console.log('verif collision gowap-trou [x0=' + x0 + ',y0=' + y0 + ', px=' + px + ', py=' + py + ', tmax=' + tmax + ']');
 
-			for(let k in position_trous) {
+			for(let trou of position_trous) {
 				a = parseFloat(px*px+py*py);
-				b = parseFloat((x0-position_trous[k][0])*px+(y0-position_trous[k][1])*py);
-				c = parseFloat((x0-position_trous[k][0])*(x0-position_trous[k][0])+(y0-position_trous[k][1])*(y0-position_trous[k][1])-position_trous[k][2]);
+				b = parseFloat((x0-trou[0])*px+(y0-trou[1])*py);
+				c = parseFloat((x0-trou[0])*(x0-trou[0])+(y0-trou[1])*(y0-trou[1])-trou[2]);
 				delta = b*b-a*c
 				if(delta >= 0) {
 					t0 = Math.ceil(-b/a-Math.sqrt(delta)/a);
@@ -1824,6 +1807,7 @@ try { // ajout par Vapulabehemot (82169) le 30/08/2013
 			}
 			return res;
 		}
+        /* */
 		function format_tps(tps) {
 			let jours = Math.floor(tps/1440);
 			let heures = tps%1440;
@@ -2645,6 +2629,23 @@ try { // ajout par Vapulabehemot (82169) le 30/08/2013
 		data_svg["annuler"] = [[0, 1,1], [1, 18,18], [0, 19,1], [1, 1,18]];
 
 		let cadrable = window.parent && window.parent.frames.length > 1 && window.parent.frames[0].document;
+
+        function isTrouTrajetCanvas(x, y, n) {
+            // possibilité de passer un object x, y, n
+            if (y === undefined) {
+                y = x.y;
+                n = x.n;
+                x = x.x;
+            }
+            for(let trou of position_trous) {
+                if (n < trou[4]) continue;  // trop bas
+                let dx = x - trou[0];
+                let dy = y - trou[1];
+                if ((dx*dx + dy*dy) < trou[2]) return trou[4]; // dans le rayon
+            }
+            return false;
+        }
+
 
 	let MZ_analyse_page_ordre_suivant;
 	if (MZ_analyse_page_ordre_suivant === undefined && MZ_fo_ordres) {

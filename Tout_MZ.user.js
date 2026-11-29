@@ -10,7 +10,7 @@
 // @exclude     *mh2.mh.raistlin.fr*
 // @exclude     *mhp.mh.raistlin.fr*
 // @exclude     *mzdev.mh.raistlin.fr*
-// @version     1.7.50
+// @version     1.7.51
 // @grant GM_getValue
 // @grant GM_deleteValue
 // @grant GM_setValue
@@ -36,7 +36,7 @@
  *  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA  *
  *******************************************************************************/
 
-var MZ_latest = '1.7.50';
+var MZ_latest = '1.7.51';
 var MZ_changeLog = [
     "V1.7.49 \t\t 20/11/2026",
     "	- lien vers vue2D Gorzak",
@@ -14782,7 +14782,7 @@ function setInfosEtatPV() { // pour AM et Sacro
     } else if (pvdispo < 0) {
         txt = `Il vous manque ${-pvdispo} PV pour ne plus avoir de malus de temps.`;
     } else {
-        txt = "Vous êtes à l'équilibre en temps (+/- 30sec).";
+        txt = "Vous êtes à l'équilibre en temps (±30sec).";
     }
     if (isDesktopView()) {
         appendText(span, `[MZ] ${txt}`);
