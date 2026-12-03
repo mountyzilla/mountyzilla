@@ -10,7 +10,7 @@
 // @exclude     *mh2.mh.raistlin.fr*
 // @exclude     *mhp.mh.raistlin.fr*
 // @exclude     *mzdev.mh.raistlin.fr*
-// @version     1.7.51
+// @version     1.7.52
 // @grant GM_getValue
 // @grant GM_deleteValue
 // @grant GM_setValue
@@ -36,7 +36,7 @@
  *  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA  *
  *******************************************************************************/
 
-var MZ_latest = '1.7.51';
+var MZ_latest = '1.7.52';
 var MZ_changeLog = [
     "V1.7.49 \t\t 20/11/2026",
     "	- lien vers vue2D Gorzak",
@@ -2822,21 +2822,7 @@ class MZ_cCDMv2 {
         }
         // appel des callback
         MZ_cVueJSON.MZ_received = true;
-        if (MZ_cVueJSON.MH_received) MZ_cCDMv2.callMZCallbacks();
-    }
-
-    static callMZCallbacks() {
-        if (MZ_cVueJSON.callbacksMZDone) return;
-        for (let oCallback of MZ_cVueJSON.callbacksFinMZ) {
-            try {
-                //if (MZ_cVueJSON.debugEnchainements) logMZ(`MZ_cCDMv2.receptionMZNiveauxAJAX_log avant appel de la callback ${oCallback.callback.name}`);
-                oCallback.callback(oCallback.arg);
-                if (MZ_cVueJSON.debugEnchainements) logMZ(`MZ_cCDMv2.receptionMZNiveauxAJAX_log après appel de la callback ${oCallback.callback.name}`);
-            } catch (exc) {
-                logMZ("MZ_cVueJSON Erreur à l'appel d'une callback", exc);
-            }
-        }
-        MZ_cVueJSON.callbacksMZDone = true;
+        MZ_cVueJSON.tryCallMZCallbacks();
     }
 }
 
@@ -6545,6 +6531,8 @@ class MZ_cSCIZ {
         // Ensure we have a JWT setup for the current user
         let jwt = MY_getValue(`${numTroll}.SCIZJWT`);
         if (jwt === null || jwt === undefined || jwt.trim() === '') {
+            MZ_cVueJSON.SCIZ_done = true;
+            MZ_cVueJSON.tryCallMZCallbacks();
             debugMZ(`SCIZ pas de jwt`);
             return this;
         }
@@ -6996,10 +6984,18 @@ class MZ_cSCIZ {
     }
 
     static processTrolls() {
-        if (MZ_cSCIZ.jwt == '') return;
+        if (MZ_cSCIZ.jwt == '') {
+            MZ_cVueJSON.SCIZ_done = true;
+            MZ_cVueJSON.tryCallMZCallbacks();
+            return;
+        }
 
         let cbx = MY_getValue(`${numTroll}.SCIZ_CB_VIEW_TROLLS`);
-        if (cbx === '0') return;
+        if (cbx === '0') {
+            MZ_cVueJSON.SCIZ_done = true;
+            MZ_cVueJSON.tryCallMZCallbacks();
+            return;
+        }
 
         let bViewSCIZ = MY_getValue('SCIZ_SHOW_TROLLS') == 'no';
         // Call SCIZ
@@ -7013,17 +7009,21 @@ class MZ_cSCIZ {
                 try {
                     if (responseDetails.status !== 200) {
                         logMZ('ERREUR - MZ/SCIZ - Appel à SCIZ en échec...', responseDetails);
+                        MZ_cVueJSON.SCIZ_done = true;
+                        MZ_cVueJSON.tryCallMZCallbacks();
                         return;
                     }
                     let trolls = JSON.parse(responseDetails.responseText);
                     if (trolls.trolls.length < 1) {
                         // logMZ('DEBUG - MZ/SCIZ - Aucun événement trouvé dans la base SCIZ...');
+                        MZ_cVueJSON.SCIZ_done = true;
+                        MZ_cVueJSON.tryCallMZCallbacks();
                         return;
                     }
                     // Look for trolls to enhance
                     MZ_cSCIZ.getVisibleTrolls();
                     trolls.trolls.forEach((t) => {
-                        //logMZ(`[MZ SCIZ] processTrolls process ${t.nom}`);
+                        //logMZ(`[MZ SCIZ] processTrolls_log process ${t.nom}`);
                         for (let oTrollSCIZ of MZ_cSCIZ.trolls) {
                             if (oTrollSCIZ.id !== t.id) continue;
                             oTrollSCIZ.sciz_desc = oTrollSCIZ.nodeNom.innerHTML + MZ_cSCIZ._printTroll(t);  // PrettyPrint
@@ -7054,6 +7054,9 @@ class MZ_cSCIZ {
                 }
                 // Do the display overwrite and add the switches
                 MZ_cSCIZ._doSwitchTrolls();
+
+                MZ_cVueJSON.SCIZ_done = true;
+                MZ_cVueJSON.tryCallMZCallbacks();
             }
         });
     }
@@ -12403,6 +12406,7 @@ class MZ_cVueJSON {
     static initDone;
     static MH_received;
     static MZ_received;
+    static SCIZ_done;   // received or not used
     static debugEnchainements = false;
     static debugFiltre = false;
 
@@ -12437,7 +12441,7 @@ class MZ_cVueJSON {
                 logMZ("MZ_cVueJSON_log Erreur à l'appel d'une callback", exc);
             }
         }
-        if (MZ_cVueJSON.MZ_received) MZ_cCDMv2.callMZCallbacks();
+        MZ_cVueJSON.tryCallMZCallbacks();
     }
 
     static registerCallback(callback, arg) {
@@ -12463,6 +12467,26 @@ class MZ_cVueJSON {
             if (MZ_cVueJSON.debugEnchainements) logMZ(`MZ_cVueJSON.registerCallbackMZ_log register de la callback ${callback.name}`);
             MZ_cVueJSON.callbacksFinMZ.push({callback: callback, arg: arg});
         }
+    }
+
+    static tryCallMZCallbacks() {
+        //logMZ(`tryCallMZCallbacks MH_received=${MZ_cVueJSON.MH_received}, MZ_received=${MZ_cVueJSON.MZ_received}, SCIZ_done=${MZ_cVueJSON.SCIZ_done}, tabBTAjax.length=${MZ_cLigneTroll.tabBTAjax.length}`);
+        //for (let data of MZ_cLigneTroll.tabBTAjax) logMZ(`tryCallMZCallbacks, tabBTAjax.done=${data.done}`);
+        if (!MZ_cVueJSON.MH_received) return;
+        if (!MZ_cVueJSON.MZ_received) return;
+        if (!MZ_cVueJSON.SCIZ_done) return;
+        for (let data of MZ_cLigneTroll.tabBTAjax) if (!data.done) return;
+        if (MZ_cVueJSON.callbacksMZDone) return;
+        for (let oCallback of MZ_cVueJSON.callbacksFinMZ) {
+            try {
+                //if (MZ_cVueJSON.debugEnchainements) logMZ(`MZ_cCDMv2.receptionMZNiveauxAJAX_log avant appel de la callback ${oCallback.callback.name}`);
+                oCallback.callback(oCallback.arg);
+                if (MZ_cVueJSON.debugEnchainements) logMZ(`MZ_cCDMv2.receptionMZNiveauxAJAX_log après appel de la callback ${oCallback.callback.name}`);
+            } catch (exc) {
+                logMZ("MZ_cVueJSON Erreur à l'appel d'une callback", exc);
+            }
+        }
+        MZ_cVueJSON.callbacksMZDone = true;
     }
 
     static loadPosTroll() {	// chargement de MZ_cVueJSON.oPosTroll
@@ -13631,6 +13655,7 @@ class MZ_cLigneTroll extends MZ_cLigneVue {
     static colBtPADone;
     static cssBtDone;
     static colEnvoiDone;
+    static tabBTAjax;
     //static refTr;
     eltTdBtPV;	// le TD est créé même pour les lignes où les PV ne sont pas dispo
     eltTdBtPA;	// le TD est créé même pour les lignes où les PA ne sont pas dispo
@@ -13727,19 +13752,29 @@ class MZ_cLigneTroll extends MZ_cLigneVue {
     static initGlobal() {   // cas trolls
         // cette fonction est appelée un fois que les objects dérivés de MZ_cLigneMonstre ont été créés
 
+        MZ_cLigneTroll.tabBTAjax = [];
         for (let iBricol = 1; ; iBricol++) {
             let extClef = iBricol == 1 ? '' : iBricol;
             let sInfo = MY_getValue(`${numTroll}.INFOSIT${extClef}`);
             if (!sInfo || sInfo == '') { break; }
 
-            let data = sInfo.split('$');
-            data.push(extClef);
-            if (data[0] != 'bricol') { continue; }
+            let tabData = sInfo.split('$');
+            let data = {
+                type: tabData[0],
+                system: tabData[1],
+                login: tabData[2],
+                affTrollHV: tabData[4],    // afficher les trolls hors-vue
+                extClef: extClef,
+                done: false,
+            };
+            let passwd = tabData[3];
+            if (data.type != 'bricol') { continue; }
+            MZ_cLigneTroll.tabBTAjax.push(data);
 
-            new MZ_XMLHttpRequest(`MZ_${numTroll}_bricolTroll${data[5]}`).do({
+            new MZ_XMLHttpRequest(`MZ_${numTroll}_bricolTroll${data.extClef}`).do({
                 method: 'GET',
-                url: `${URL_bricol + data[1]}/mz_json.php?login=${encodeURIComponent(data[2])}&password=${data[3]}`,
-                trace: `bricolTroll ${data[1]}`,
+                url: `${URL_bricol + data.system}/mz_json.php?login=${encodeURIComponent(data.login)}&password=${passwd}`,
+                trace: `bricolTroll ${data.system}`,
                 onload: MZ_cLigneTroll.receptionBricolTrollAJAX(data),
             });
         }
@@ -13854,21 +13889,26 @@ class MZ_cLigneTroll extends MZ_cLigneVue {
 
     static receptionBricolTrollAJAX(data) {   // cas trolls
         return function (responseDetails) {
-            let btData;
-            if (responseDetails.status == 0) { return; }
-            btData = JSON.parse(responseDetails.responseText);
+            data.done = true;
+            if (responseDetails.status == 0) {
+                MZ_cVueJSON.tryCallMZCallbacks();
+                return;
+            }
+            let btData = JSON.parse(responseDetails.responseText);
             if (btData.error) {
-                avertissement(`Bricol'Troll (${data[1]}) a répondu :<br />${btData.error}`);
+                avertissement(`Bricol'Troll (${data.system}) a répondu :<br />${btData.error}`);
+                MZ_cVueJSON.tryCallMZCallbacks();
                 return;
             }
 
-            if (data[4] > 0) {  // afficher les trolls hors-vue
+            if (data.affTrollHV > 0) {  // afficher les trolls hors-vue
                 let visibleTrolls = MZ_cLigneTroll.MZ_oVueJSON.objets.map(function (troll) {
+                    MZ_cVueJSON.tryCallMZCallbacks();
                     return troll.id.toString()
                 });
                 for (let [idTroll, infos] of Object.entries(btData.data.trolls)) {
                     if (visibleTrolls.includes(idTroll)) { continue; }
-                    //logMZ('receptionBricolTrollAJAX', infos);
+                    //logMZ('receptionBricolTrollAJAX_log', infos);
                     MZ_cLigneTroll.addLigne(
                         infos.id,
                         infos.nom,
@@ -13902,11 +13942,12 @@ class MZ_cLigneTroll extends MZ_cLigneVue {
             for (let oTroll of MZ_cLigneTroll.MZ_oVueJSON.objets) {
                 let infos = btData.data.trolls[oTroll.id];
                 if (!infos) { continue; }
-                oTroll.eltTdBtPV.appendChild(createPVTroll(infos, data[1]));
+                oTroll.eltTdBtPV.appendChild(createPVTroll(infos, data.system));
                 oTroll.eltTdBtPA.appendChild(createPATroll(infos));
                 let camo = displayCamoTroll(infos);
                 if (camo) { oTroll.eltTdNom.appendChild(camo); }
             }
+            MZ_cVueJSON.tryCallMZCallbacks();
         }
     }
 
