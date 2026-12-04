@@ -10,7 +10,7 @@
 // @exclude     *mh2.mh.raistlin.fr*
 // @exclude     *mhp.mh.raistlin.fr*
 // @exclude     *mzdev.mh.raistlin.fr*
-// @version     1.7.52
+// @version     1.7.53
 // @grant GM_getValue
 // @grant GM_deleteValue
 // @grant GM_setValue
@@ -36,7 +36,7 @@
  *  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA  *
  *******************************************************************************/
 
-var MZ_latest = '1.7.52';
+var MZ_latest = '1.7.53';
 var MZ_changeLog = [
     "V1.7.49 \t\t 20/11/2026",
     "	- lien vers vue2D Gorzak",
@@ -2566,10 +2566,11 @@ class MZ_cCDMv2 {
                 oMonstre.infoMZ = info;
 
                 // surlignage si pas beaucoup de CdM connues de MZ
-                //logMZ(`receptionMZNiveauxAJAX id=${oMonstre.id} oMonstre.infoMZ.nCdM=${oMonstre.infoMZ.nCdM}, nPeuCDM=${nPeuCDM}`);
+                //logMZ(`receptionMZNiveauxAJAX_log id=${oMonstre.id} oMonstre.infoMZ.nCdM=${oMonstre.infoMZ.nCdM}, nPeuCDM=${nPeuCDM}`);
                 if (nPeuCDM != undefined && oMonstre.infoMZ.nCdM != undefined && oMonstre.infoMZ.nCdM <= nPeuCDM && oMonstre.infoMZ.Mode != 'cdm') {
-                    //logMZ(`receptionMZNiveauxAJAX set bgcolor id=${oMonstre.id} ${colorPeuCDM}`);
+                    //logMZ(`receptionMZNiveauxAJAXlog set bgcolor id=${oMonstre.id} ${colorPeuCDM}`);
                     oMonstre.eltTdNiveau.style.backgroundColor = colorPeuCDM;
+                    if (!oMonstre.eltTdNiveau.title) oMonstre.eltTdNiveau.title = `${oMonstre.infoMZ.nCdM} CdM dans MZ, c'est moins de ${nPeuCDM}`;
                 }
 
                 let className = 'mh_tdpage';
