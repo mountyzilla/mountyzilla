@@ -11,9 +11,9 @@
 // @exclude     *mhp.mh.raistlin.fr*
 // @exclude     *mzdev.mh.raistlin.fr*
 // @version     1.7.53
-// @grant GM_getValue
-// @grant GM_deleteValue
-// @grant GM_setValue
+// @grant GM.getValue
+// @grant GM.deleteValue
+// @grant GM.setValue
 // ==/UserScript==
 
 // vérif UTF-8 ş
@@ -222,14 +222,14 @@ var URL_bricol_mountyhall = `${URL_bricol}mountyhall/`;
 var MHicons = '/mountyhall/Images/Icones/';
 
 /** x~x Compatibilité Greasemonkey/ViolentMonkey ----------------------- */
-try {	// à partir du 11/07/2018, (GM_getValue === undefined) provoque une exception
-    GM_getValue === undefined;
+try {	// à partir du 11/07/2018, (GM.getValue === undefined) provoque une exception
+    GM_info !== undefined;
     vue = isDesktopView() ? "desktop" : "mobile";
     logMZ(`Fonctionnement dans Greasemonkey (vue ${vue}, ${location.protocol}//${location.host}${location.pathname})`);
 } catch (exc) {
-    GM_getValue = function (key) { };
-    GM_setValue = function (key, val) { };
-    GM_deleteValue = function (key) { };
+    GM.getValue = function (key) { };
+    GM.setValue = function (key, val) { };
+    GM.deleteValue = function (key) { };
     GM_info = { script: { version: MZ_latest } };	// GM_info.script.version
     vue = isDesktopView() ? "desktop" : "mobile";
     if (typeof MH_mountyzilla_json !== "undefined")
@@ -242,12 +242,12 @@ try {	// à partir du 11/07/2018, (GM_getValue === undefined) provoque une excep
 GreaseMonkey, avec partage entre scripts via le localStorage, par
 Vapulabehemot (82169) 07/02/2017 */
 // Correction Roule' pour les boolean, le JSON decode pose problème car MZ utilise JSON
-// Nécessite la présence de @grant GM_getValue, @grant GM_deleteValue et @grant GM_setValue
+// Nécessite la présence de @grant GM.getValue, @grant GM.deleteValue et @grant GM.setValue
 function MY_getValue(key) {
     let v = window.localStorage.getItem(key);
-    let vGM = GM_getValue(key);
+    let vGM = GM.getValue(key);
     if (vGM == null || v != null && v != vGM) {
-        GM_setValue(key, v);
+        GM.setValue(key, v);
     } else if (v == null && vGM != null) {
         v = vGM;
         window.localStorage[key] = vGM;
@@ -255,7 +255,7 @@ function MY_getValue(key) {
     return v;
 }
 function MY_removeValue(key) {
-    GM_deleteValue(key);
+    GM.deleteValue(key);
     window.localStorage.removeItem(key);
 }
 function MY_setValue(key, val) {
@@ -266,9 +266,9 @@ function MY_setValue(key, val) {
         val = 0;
     }
     try {
-        GM_setValue(key, val);
+        GM.setValue(key, val);
     } catch (exc) {
-        logMZ(`MY_setValue echec GM_setValue(${key}, ${val})`, exc);
+        logMZ(`MY_setValue echec GM.setValue(${key}, ${val})`, exc);
     }
     try {
         window.localStorage[key] = val;
@@ -4698,8 +4698,8 @@ function prochainMundi() {
 
 /*                            Fonction principale                             */
 
-function dispatch() {
     if (isPage('MH_Play/Play_action')) {
+function dispatch() {
         prochainMundi();
     } else if (isPage('MH_Play/Play_a_Decaler.php')) {
         changeActionDecalage();
@@ -16610,24 +16610,24 @@ function showEssaiCartes() {
 function testBoolLocalStorage() {
     let b = true;
     let key = 'MZ_essai_bool';
-    GM_setValue(key, b);
+    GM.setValue(key, b);
     window.localStorage[key] = b;
-    let v = GM_getValue(key);
+    let v = GM.getValue(key);
     logMZ(`recup GM true => ${v}, ${typeof v}`);
     v = window.localStorage.getItem(key);
     logMZ(`recup localstorage true => ${v}, ${typeof v}`);	// localStorage nous rend une chaine 'true' :(
 
     b = false;
-    GM_setValue(key, b);
+    GM.setValue(key, b);
     window.localStorage[key] = b;
-    v = GM_getValue(key);
+    v = GM.getValue(key);
     logMZ(`recup GM false => ${v}, ${typeof v}`);
     v = window.localStorage.getItem(key);
     logMZ(`recup localstorage false => ${v}, ${typeof v}`);
 
     let x = window.localStorage.getItem('lkjlkjerziurlijzer');
     logMZ(`recup LocalStorage inconnu => ${typeof x}`);	// object null
-    let y = GM_getValue('654654897894654654');
+    let y = GM.getValue('654654897894654654');
     logMZ(`recup GM inconnu => ${typeof y}`);	// undefined
     logMZ(`égalité ? => ${x == y}`);	// les deux sont "égaux" avec l'opérateur == (pas avec ===, bien sûr)
 }
@@ -16694,7 +16694,7 @@ class MZ_cHall {    // encapsule les données du Hall
             {x:65, y:25, n:-99},
             {x:65, y:22, n:-99},
             {x:58, y:15, n:-99},
-            
+
         ]) {
             if (MZ_cHall.isTrou(pos)) continue;
             console.log("N'est pas trou, devrait l'être", pos);
