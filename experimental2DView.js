@@ -13,6 +13,27 @@
 // @license MIT
 // ==/UserScript==
 
+/*
+ * Architecture et intégration
+ * Ce fichier est distribué comme un userscript autonome : garder ici son code,
+ * ses styles et le plugin de déplacement par glisser-déposer.
+ *
+ * Sur Play_vue2.php, MZ_cVueJSON appelle whenViewReady après le chargement des
+ * données de la vue. La carte indexe les tableaux json_* et lit la position
+ * dans #position. Une fois la carte créée, registerCallbackMZ attend les
+ * données CDM pour enrichir les détails des monstres.
+ *
+ * Sur Play_a_Action.php (type=C&id=12), prefillMovement consomme les deltas
+ * écrits en sessionStorage par les flèches de déplacement de la carte.
+ * La page MountyHall/MZ fournit notamment MZ_cVueJSON, jQuery, #infoTab,
+ * #position et les tableaux json_*; MH_vue2d_json est la configuration serveur
+ * facultative de l'extension.
+ *
+ * Les préférences d'affichage et filtres sont dans localStorage. Le suivi des
+ * cibles et les évitements sont sauvegardés par l'extension MountyHall « vue2d »;
+ * le favori « vue2d » utilise le format partagé de trajet_canvas.
+ */
+
 // Namespace vue2d
 window.vue2d = window.vue2d || {};
 
@@ -20,6 +41,7 @@ window.vue2d = window.vue2d || {};
 
     const EXTENSION_ID = 'vue2d';
 
+    // Icônes par catégorie normalisée; TREASURE_TYPES associe les noms MH à ces catégories.
     const TREASURE_ICONS = {
         "GG": "E_Gold02.png",
         "anneau": "Ac_Ring02.png",
@@ -68,7 +90,6 @@ window.vue2d = window.vue2d || {};
         'armure de peaux': "armure",
         'armure de pierre': "armure",
         'armure de plates': "armure",
-        'baton de mage': "arme (1 main)",
         'baton leste': "arme (2 mains)",
         'baton de mage': "arme (2 mains)",
         'bottes': "bottes",
@@ -147,6 +168,7 @@ window.vue2d = window.vue2d || {};
 
     const MYTHICALS = ['Balrog', 'Liche', 'Hydre', 'Beholder'];
 
+    // Format d'une famille : [identifiant, classe CSS, libellé affiché].
     const ANIMAL = [0, "animal", "Animal"];
     const MONSTRE = [1, "monstre", "Monstre"];
     const HUMANOIDE = [2, "humanoide", "Humano�de"];
@@ -157,6 +179,8 @@ window.vue2d = window.vue2d || {};
     const INCONNU = [7, "inconnu", "inconnu"];
     const FAMILIES = [ANIMAL, MONSTRE, HUMANOIDE, MORT_VIVANT, INSECTE, DEMON, DELIRE];
 
+    // Chaque entrée est [nom MH, famille]. Les noms spécifiques doivent précéder
+    // leurs préfixes génériques, car findMonsterInfo utilise une recherche partielle.
     const MONSTERS = [
         ["Abishaii Bleu", DEMON],
         ["Abishaii Noir", DEMON],
@@ -376,7 +400,6 @@ window.vue2d = window.vue2d || {};
 
                 }
             };
-            request.on
             let json = JSON.stringify(value);
             json = json.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x00-\x7F]/g, '');
             request.send(json);
@@ -616,6 +639,9 @@ window.vue2d = window.vue2d || {};
      * Manipulation des options stock�es sur le serveur de MountyHall
      */
     class Options {
+        // Format persistant : { targets: { "<id>": "<nom>" }, avoid: ["<nom>"] }.
+        // En mémoire, getWorkTargets transforme les cibles en [id, nom, cellId?];
+        // cellId est ajouté lorsqu'une cible est retrouvée dans la carte.
         static MAX_TARGET_COUNT = 5;
 
         constructor(options = null) {
@@ -730,6 +756,7 @@ window.vue2d = window.vue2d || {};
 
     }
 
+    // Deltas temporaires transmis à la page d'action, puis consommés par prefillMovement.
     const KEY_MOVEMENT_N = "MZ_vue2d_movement_delta_n";
     const KEY_MOVEMENT_X = "MZ_vue2d_movement_delta_x";
     const KEY_MOVEMENT_Y = "MZ_vue2d_movement_delta_y";
@@ -799,7 +826,6 @@ window.vue2d = window.vue2d || {};
         }
 
         borderCell(i, j) {
-            const center = 1 + this.horizontalRange;
             const borderIndex = this.gridSize - 1;
             const index = (0 === i) || borderIndex === i ? this.indexToY(j) : this.indexToX(i);
             let borderClass = 0 === i ? "mz-map-grid-border-left" : "";
@@ -808,7 +834,7 @@ window.vue2d = window.vue2d || {};
             const cellDiv = document.createElement("div");
             cellDiv.style.gridRowStart = j + 1;
             cellDiv.style.gridColumnStart = i + 1;
-            cellDiv.className = cellClass(center, center, i + 1, j + 1);
+            cellDiv.className = "mz-map-grid-coordinate";
 
             const span = document.createElement("span");
             span.className = `mz-map-grid-border ${borderClass}`;
@@ -837,7 +863,7 @@ window.vue2d = window.vue2d || {};
         /**
          * R�cup�re une cellule sur base de ses coordonn�es Mountyhall
          * @param x coordonn�e Mountyhall X
-         * @param y  coordonn�e Mountyhall X
+         * @param y coordonn�e Mountyhall Y
          * @returns {Cell}
          */
         getCellMounty(x, y) {
@@ -1313,6 +1339,8 @@ window.vue2d = window.vue2d || {};
             let target = e.target.closest('[data-mz-grid-n]');
             const {x, y, n} = this.retrieveCoordinates(target);
 
+            // Contrat de trajet_canvas : groupes séparés par "/", chacun contenant label/x/y/n.
+            // Le séparateur final est représenté par un dernier élément vide.
             let favorites = localStorage.getItem("favori_gow");
             if (null !== favorites) {
                 favorites = favorites.split("/");
@@ -1486,7 +1514,7 @@ window.vue2d = window.vue2d || {};
             for (const mythique of MYTHICALS) {
                 if (groupName.includes(mythique)) {
                     bits.image = `https://www.iktomi.eu/images/${mythique.toLowerCase()}.png`;
-                    bits.className += " .mz-map-grid-dangerous";
+                    bits.className += " mz-map-grid-dangerous";
                     break;
                 }
             }
@@ -1827,6 +1855,9 @@ window.vue2d = window.vue2d || {};
      */
     class HallEntity {
 
+        // Adapte une entrée des tableaux json_* (champs MountyHall sous `value`)
+        // au modèle commun utilisé par Grid et Cell. Le contenu HTML fourni par MH
+        // est conservé dans `html` pour l'affichage du panneau de détails.
         constructor(mhValue) {
             let val = mhValue.value;
             this.type = val.type;
@@ -2124,6 +2155,15 @@ window.vue2d = window.vue2d || {};
                     border-radius: 50%;
                 }
 
+            }
+
+            .mz-map-grid-coordinate {
+                background: antiquewhite;
+                position: relative;
+                display: grid;
+                place-items: center;
+                padding-top: 0.5rem;
+                padding-bottom: 0.5rem;
             }
 
             .mz-map-grid-odd {
