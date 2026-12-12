@@ -31,8 +31,9 @@ Not goals: a plugin system, a general event bus, a SPA lifecycle, a DI container
 
 - Output is a **single userscript file**, because that is what the three injection modes load.
   `Tout_MZ.user.js` (v1) is a monolith merged by hand for convenience (one Ctrl+C in the
-  manager). The v2 sources are split under `src/` and concatenated by a `make` target; still no
-  `package.json` and no bundler (see *Source layout and build*).
+  manager). The v2 sources are split under `src/` and concatenated by `build.sh` on Linux/macOS
+  or `build.ps1` on Windows; still no `package.json` and no bundler (see *Source layout and
+  build*).
 - Three injection modes must keep working: integrated MH extension, injecting proxy, ViolentMonkey.
 - MH reloads the page for every action. There is **no component lifecycle**: init runs once
   per page load, then the page is thrown away.
@@ -62,7 +63,8 @@ src/
   92-divers.js        news, changelog, jubilaires, Mundidey, PJView
   98-dispatch.js         dispatch(); legacy MZ_Etat/callbacks, ready
   99-closure-close.js `})();` — one line
-Makefile              make → generated userscript (plain cat, adds nothing)
+build.sh              POSIX sh → generated userscript (plain cat, adds nothing)
+build.ps1             PowerShell → same merge on Windows
 <output>.user.js      generated, committed, never edited
 ```
 
@@ -77,15 +79,16 @@ worth knowing:
 
 Rules:
 
-- **The build is a merge, not a compile.** `cat src/*.js` and nothing else: no bundler, no
-  minification, no sourcemap, no `package.json`, and the Makefile adds no line of its own. The
-  output is the sources end to end, so a stack trace line belongs to a known fragment.
-- **Filename order is registration order.** `$(sort $(wildcard src/*.js))` sorts
+- **The build is a merge, not a compile.** Both scripts concatenate `src/*.js` and nothing else:
+  no bundler, no minification, no sourcemap, no `package.json`, and the scripts add no line of
+  their own. The output is the sources end to end, so a stack trace line belongs to a known
+  fragment.
+- **Filename order is registration order.** Both scripts sort the `src/*.js` names
   lexicographically, so prefix with two digits: `00-closure-open.js`, `01-base-mz.js`,
-  `50-vue.js`, `99-closure-close.js`. Adding a feature means adding a file; the wildcard needs
-  no edit. This order only decides when the `app.register` calls happen — **execution** order
-  comes from `phase` then `order`, never from the filename. Gaps in the numbering (`55-cdm.js`
-  after `50-vue.js`) let a file be inserted later without renumbering.
+  `50-vue.js`, `99-closure-close.js`. Adding a feature means adding a file; the build picks it
+  up with no edit. This order only decides when the `app.register` calls happen — **execution**
+  order comes from `phase` then `order`, never from the filename. Gaps in the numbering
+  (`55-cdm.js` after `50-vue.js`) let a file be inserted later without renumbering.
 - **`00-closure-open.js` owns the first bytes.** It starts with `// ==UserScript==` (some managers
   require it on line 1), then the licence, the "generated file" banner, and finally
   `(() => {` / `'use strict';`. Nothing may be prepended by the build.
@@ -101,14 +104,16 @@ Rules:
   Prefix helpers by feature; wrap a single fragment in an IIFE if it genuinely needs private
   names — inside the shared closure it still sees `app`.
 - **The generated file is committed.** Raw-URL and proxy installs read the repository file, so
-  `make` must run before a commit. The target is forced (`FORCE` prerequisite): a fresh checkout
-  can leave the generated file newer than its sources, and `make` would then skip the rebuild.
-  Editing the generated file directly loses the change at the next `make`.
+  the build must run before a commit. Both scripts always rebuild (they do not compare
+  timestamps), so a fresh checkout cannot leave the generated file newer than its sources.
+  Editing the generated file directly loses the change at the next build.
+- **Rebuild on save.** `./build.sh --watch` or `.\build.ps1 -Watch` watches `src/` and prints
+  `<file> updated, mz.user.js regenerated` after each change.
 - **`@version` lives in `00-closure-open.js` only.**
 
 Today `src/` holds `00-closure-open.js` (metadata, licence, closure open), `01-base-mz.js` (boot,
 registries and the `troll` handler), `02-options.js` (the options page), the opt-in
-`97-live-tests.js`, `98-dispatch.js` (dispatch) and `99-closure-close.js`; the make target is
+`97-live-tests.js`, `98-dispatch.js` (dispatch) and `99-closure-close.js`; the build output is
 `mz.user.js`. The feature fragments above appear one at a time as each feature moves out of the v1
 monolith; the shell tail joins `98-dispatch.js` when that tail is written.
 
@@ -227,11 +232,11 @@ app.options.list();                             // [{ group, featureId, key, ful
   `required`, `type=password`, `checkValidity()` / `reportValidity()`. `get` returns the stored
   value or the default untouched.
 - **Password options** render empty, with the placeholder `(inchangé)` when a value is already
-  stored and `(vide)` when there is none; an empty value is never written, so leaving the field
-  untouched preserves the stored value. After a successful save the field is cleared again. The
-  page only guards against overwriting; `app.options.set` turns the typed plaintext into the
-  stored digest, which is why `hash` is required. Any other transformation stays with the feature
-  that declares the option.
+  stored and `(vide)` when there is none; an empty value is never written by the page nor by
+  `app.options.set`, so leaving the field untouched preserves the stored value. After a successful
+  save the field is cleared again. The page only guards against overwriting; `app.options.set`
+  turns the typed plaintext into the stored digest, which is why `hash` is required. Any other
+  transformation stays with the feature that declares the option.
 - **Registration rejects** an unknown `type`, a missing `label`, an unknown `scope`, an invalid
   `group`, a `hash` on a non-password option, a password without `hash`, an unknown `hash` value
   and a duplicate `<group>.<featureId>.<key>`, each with a French warning; the first registration
@@ -605,7 +610,8 @@ Recommendation, in stages:
    Editors check it immediately, output stays a userscript, nothing to publish.
 2. **If ESM modules become necessary:** bundle with esbuild into the same single IIFE output,
    userscript header as banner. Type only new/refactored modules (`strict`), leave legacy as
-   `allowJs` with `checkJs: false`. The `cat` build does not need it; it only pays off once
+   `allowJs` with `checkJs: false`. The concatenation build does not need it; it only pays off
+   once
    sources use `import`/`export`.
 3. **Type only the boundaries**: feature contract, options schema, `ctx`, cache/HTTP signatures,
    and parsed JSON coming from the MZ server. Do not try to type the DOM-scraping internals

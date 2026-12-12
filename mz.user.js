@@ -42,8 +42,8 @@
 (() => {
    'use strict';
 /** *****************************************************************************
- *  Base: logger, environment detection and storage.
- *  options/cache/http/ui come later.
+ *  Base: logger, environment, storage, cache, http, options and UI, plus the
+ *  handler/option registries, the app object and the core troll/log features.
  *******************************************************************************/
 
 const MZ_VERSION = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '2.0.0';
@@ -624,6 +624,8 @@ function createOptions(log, storage) {
         set(featureId, key, value) {
             const entry = entryOf(featureId, key);
             if (!entry) return undefined;
+            // An empty password means "unchanged", here too: never erase the stored digest.
+            if (entry.schema.type === 'password' && value === '') return undefined;
             const store = storeOf(entry.schema);
             const algorithm = entry.schema.hash;
             // Plaintext in, hex digest stored; callers await the returned promise.
