@@ -112,8 +112,9 @@ Rules:
 - **`@version` lives in `00-closure-open.js` only.**
 
 Today `src/` holds `00-closure-open.js` (metadata, licence, closure open), `01-base-mz.js` (boot,
-registries and the `troll` handler), `02-options.js` (the options page), the opt-in
-`97-live-tests.js`, `98-dispatch.js` (dispatch) and `99-closure-close.js`; the build output is
+registries and the `troll` handler), `02-options.js` (the options page), `03-profil.js` (profile
+caracs and position snapshot), the opt-in `97-live-tests.js`, `98-dispatch.js` (dispatch) and
+`99-closure-close.js`; the build output is
 `mz.user.js`. The feature fragments above appear one at a time as each feature moves out of the v1
 monolith; the shell tail joins `98-dispatch.js` when that tail is written.
 
@@ -162,15 +163,19 @@ A single `config` object would cover all three badly. Keep them apart, because t
 different lifetimes and different failure modes:
 | Layer | Holds | Lifetime | Typical keys |
 | --- | --- | --- | --- |
-| `app.storage` | feature state | persistent | `DLA.encours`, `position.X`, `MISSIONS`, `enchantement.*` |
+| `app.storage` | feature state | persistent | `profil`, `position`, `MISSIONS`, `enchantement.*` |
 | `app.options` | user settings declared by features | persistent | `COMPTEAREBOURSDLA`, `INFOCARAC`, `hideVueExtern` |
 | `app.cache` | fetched payloads | TTL / session | `CDMv2`, `SCIZ_bestiaire`, `jubilaires` |
 
 Rules:
 
 - **`storage` is raw and dumb**: `get/set/remove`, JSON in and out, no defaults, no coercion, no
-  meaning. It namespaces keys itself (`<numTroll>.<feature>.<key>`), so callers pass short keys
-  and never build key strings by hand as the current code does.
+  meaning. It namespaces keys itself (`v<major>.<key>` global, `v<major>.<numTroll>.<key>` per
+  troll), so callers pass a short key and never build key strings by hand.
+- **`profil` is one snapshot per troll**, written only by the profile handler:
+  `{ extractionDate, race, niveau, caracs, talents }`. Consumers read it whole and derive totals
+  (`base + Bmp + Bmm`) instead of storing them. `position` is `{ x, y, n, extractionDate }` and
+  stays a separate key because other pages write it at a different cadence.
 - **`options` is declared**, backed by `storage`, and is the only place that knows about
   defaults, types and `MZ_Params` overrides. Nothing writes an option through `storage`
   directly, or the schema is bypassed.
