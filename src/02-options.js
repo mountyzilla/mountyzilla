@@ -165,6 +165,7 @@ function renderOptionsPage() {
 
     const groups = new Map();
     for (const entry of app.options.list()) {
+        if (entry.schema.visible && !entry.schema.visible()) continue;
         if (!groups.has(entry.group)) groups.set(entry.group, []);
         groups.get(entry.group).push(entry);
     }

@@ -130,6 +130,7 @@ const app = {
   cache,      // TTL over http + session storage, for fetched payloads
   http,       // fetch wrapper, JSON helpers
   ui,         // isDesktop, pick, el, id: one builder for injected markup
+  dev,        // developer mode: `allowed` (maintainer only) and `enabled` (stored switch)
   extern,     // MZ_Params input from other scripts, plus the legacy compat shims
   ready: false,
   on(event, fn), once(event, fn), emit(event), // 'ready' plus the page stages, see below
@@ -157,6 +158,26 @@ Rules:
   block through `app.ui.el` (`mh_tdpage` body, optional `mh_tdtitre` title bar, thick red border);
   it keeps the scoped prefix like the other levels.
 
+### Developer mode: a maintainer-only escape hatch
+
+Some displays are hidden on purpose (another race's table, a debug view). A maintainer sometimes
+needs to see them anyway. That is `app.dev`:
+
+- **`app.dev.allowed`** is true only for the maintainer trolls, listed in `MAINTAINER_IDS`.
+- **`app.dev.enabled`** is `allowed` **and** the stored `core.dev.enabled` option (`bool`,
+  default `false`, global). A feature that hides a display checks this getter instead of the option.
+- The options page hides the switch from non-maintainers with the schema `visible` predicate,
+  and the getter re-checks the id, so writing the stored key by hand changes nothing.
+
+| Id | Troll |
+| --- | --- |
+| 62333 | disciple |
+| 91305 | Rouletabille |
+| 112873 | And You Will Know My Name Is The Trõll |
+| 113190 | gatharot |
+
+Changing the list means editing the single `MAINTAINER_IDS` constant.
+
 ### Storage, options, cache: three layers, three owners
 
 A single `config` object would cover all three badly. Keep them apart, because they have
@@ -174,8 +195,12 @@ Rules:
   troll), so callers pass a short key and never build key strings by hand.
 - **`profil` is one snapshot per troll**, written only by the profile handler:
   `{ extractionDate, race, niveau, caracs, talents }`. Consumers read it whole and derive totals
-  (`base + Bmp + Bmm`) instead of storing them. `position` is `{ x, y, n, extractionDate }` and
-  stays a separate key because other pages write it at a different cadence.
+  (`base + Bmp + Bmm`) instead of storing them. `talents` maps the raw MH talent name to its
+  percentage per level, indexed by level (`talents['Attaque Précise'][3]`), because a level's
+  bonus applies only to the share of hits that level covers. `position` is `{ x, y, n, extractionDate }`
+  and stays a separate key because other pages write it at a different cadence.
+  Display-only cells (per-turn deltas, DLA durations, PV headroom) are read from the page when the
+  profile is rendered and never stored: they change every turn, and nothing outside that page uses them.
 - **`options` is declared**, backed by `storage`, and is the only place that knows about
   defaults, types and `MZ_Params` overrides. Nothing writes an option through `storage`
   directly, or the schema is bypassed.
@@ -228,6 +253,9 @@ app.options.list();                             // [{ group, featureId, key, ful
   implemented locally and stays byte-compatible with v1 (one byte per UTF-16 code unit, so
   non-ASCII is truncated rather than UTF-8 encoded); SHA-* goes through WebCrypto, so it needs a
   secure context (HTTPS).
+- **`visible`** is an optional predicate: the options page skips the entry when it returns false.
+  The developer-mode switch uses it to stay hidden from non-maintainers; `app.dev.enabled` also
+  checks the maintainer id, so setting the stored key by hand changes nothing.
 - **`scope`** is `global` (default) or `troll`. The key is always `<group>.<featureId>.<key>`; the
   `v2.` or `v2.<numTroll>.` prefix is the storage's job, never the caller's. `global` is kept for
   now; in practice most settings may end up per troll, and that decision waits for the first real

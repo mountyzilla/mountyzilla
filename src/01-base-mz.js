@@ -712,7 +712,21 @@ const app = {
     },
 };
 
+// Maintainer trolls, who alone may turn on the experimental displays.
+const MAINTAINER_IDS = new Set([
+    62333, // disciple
+    91305, // Rouletabille
+    112873, // And You Will Know My Name Is The Trõll
+    113190, // gatharot
+]);
+
 let numTroll = storedNumTroll(app.storage);
+
+/** Developer mode: `allowed` is the maintainer permission, `enabled` the stored switch. */
+app.dev = Object.freeze({
+    get allowed() { return MAINTAINER_IDS.has(numTroll); },
+    get enabled() { return app.dev.allowed && app.options.get('dev', 'enabled') === true; },
+});
 
 // Exposed for manual checks from the console during the first runs.
 window.MZ = app;
@@ -771,6 +785,20 @@ app.register({
             label: "Joindre les rapports d'erreurs aux avertissements",
             default: false,
             scope: 'troll',
+        },
+    },
+});
+
+app.register({
+    id: 'dev',
+    group: 'core',
+    options: {
+        enabled: {
+            type: 'bool',
+            label: 'Mode développeur',
+            default: false,
+            // Hidden from everyone else: the option would do nothing for them anyway.
+            visible: () => app.dev.allowed,
         },
     },
 });
