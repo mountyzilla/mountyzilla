@@ -1246,10 +1246,12 @@ function profilHeureMinute(minutes) {
 }
 
 /** Insert a `<tr class="detail">` after `row` (the mobile detail shape) and return it. */
-function profilDetailRow(row, label, text, tdAttr) {
+function profilDetailRow(row, label, text, tdAttr, pre = false) {
+    const cell = app.ui.el('td', { ...(pre ? {} : { text }), ...(tdAttr ? { attr: tdAttr } : {}) });
+    if (pre) cell.append(app.ui.el('pre', { text }));
     const detail = app.ui.el('tr', { class: 'detail' }, [
         app.ui.el('th', { text: label }),
-        app.ui.el('td', { text, ...(tdAttr ? { attr: tdAttr } : {}) }),
+        cell,
     ]);
     // FooTable moves a row's hidden cells into a sibling detail row and hides the
     // other rows at mobile breakpoints: join that nested table when it exists.
@@ -1372,6 +1374,371 @@ function profilRenderVie(doc) {
         app.ui.el('th', { text: marge <= 0 ? '[MZ] Marge' : '[MZ] Augmentation' }),
         app.ui.el('td', { text: profilHeureMinute(marge) }),
     ]));
+}
+
+/* -[ Mode accéléré Kastar ]-------------------------------------------------- */
+
+/** MH date ("14/12/2026 à 18:48:00") → Date; undefined when unreadable. */
+function profilDate(texte) {
+    const match = texte?.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[^\d]*(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+    if (!match) return undefined;
+    const [, jour, mois, annee, heure = '0', minute = '0', seconde = '0'] = match;
+    const date = new Date(Number(annee), Number(mois) - 1, Number(jour),
+        Number(heure), Number(minute), Number(seconde));
+    // Date() rolls invalid days over (31/02 → March); reject instead.
+    if (date.getDate() !== Number(jour) || date.getMonth() !== Number(mois) - 1) return undefined;
+    return date;
+}
+
+/** "14/12/2026 18:48:00", the shape v1 displayed and stored. */
+function profilDateTexte(date) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} `
+        + `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+/** v1 `dureeHM`: "1h05min", "30min", "-" for zero. */
+function profilDureeHM(minutes) {
+    const total = Math.floor(minutes);
+    if (total <= 0) return '-';
+    const heures = Math.floor(total / 60);
+    const mins = total % 60;
+    if (!heures) return `${mins}min`;
+    return `${heures}h${mins ? `${String(mins).padStart(2, '0')}min` : ''}`;
+}
+
+/** v1 `retourAZero`: number of turns before fatigue reaches zero. */
+function profilRetourAZero(fatigue) {
+    let tours = 0;
+    for (let fat = fatigue; fat > 0; fat = Math.floor(fat / 1.25)) tours++;
+    return tours;
+}
+
+/** v1 `minParPVsac`: [base, with fatigue BM] minutes gained per PV sacrificed. */
+function profilMinParPV(fatigue, bm) {
+    const minutes = (fat) => fat > 4 ? Math.floor(120 / (fat * (1 + Math.floor(fat / 10)))) : 30;
+    const out = [minutes(fatigue) || 1];
+    if (bm > 0) out[1] = minutes(fatigue + bm);
+    return out;
+}
+
+/** First value from the v2 store, else the v1 key of a v1/v2 side-by-side install. */
+function profilStored(numTroll, key, legacyKey) {
+    if (numTroll === undefined) return undefined;
+    try {
+        const value = app.storage.troll.get(key);
+        if (value !== undefined) return value;
+    } catch { /* troll id unknown */ }
+    try {
+        return window.localStorage.getItem(`${numTroll}.${legacyKey}`) ?? undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/** v1 `MZ_BMfat`: the stored fatigue BM per turn, or the worst-case guess. */
+function profilBmFatigue(bmFatigue, numTroll) {
+    const list = [];
+    let fresh = false;
+    if (bmFatigue > 0) {
+        // shortcut: the malus page is not ported yet; read the v1 "tour-fatigue;" string.
+        const entries = String(profilStored(numTroll, 'bmFatigue', 'bm.fatigue') ?? '')
+            .split(';')
+            .filter(Boolean)
+            .map((part) => (part.match(/\d+/g) ?? []).map(Number))
+            .filter(([tour, fatigue]) => Number.isInteger(tour) && Number.isInteger(fatigue))
+            .sort((a, b) => a[0] - b[0]);
+        let tour = 0;
+        for (const [index, fatigue] of entries) {
+            while (tour <= index) list[tour++] = fatigue;
+        }
+        fresh = list[0] === bmFatigue;
+    } else {
+        fresh = true;
+    }
+    if (!fresh) return { fresh, list: bmFatigue === 15 ? [15, 15, 15] : [30, 30, 15] };
+    return { fresh, list };
+}
+
+/** Stored date, or the v1 key of a v1/v2 side-by-side install; undefined when unreadable. */
+function profilReadDate(numTroll, key, legacyKey) {
+    const raw = profilStored(numTroll, key, legacyKey);
+    if (raw === undefined || raw === null) return undefined;
+    const french = profilDate(String(raw));
+    if (french) return french;
+    const date = new Date(raw);
+    return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
+function profilStoreDate(numTroll, key, date) {
+    if (numTroll === undefined) return;
+    try {
+        app.storage.troll.set(key, date.toISOString());
+    } catch { /* best effort: the page keeps its value */ }
+}
+
+/** v1 `updateData`: when the DLA moves forward, the previous one becomes the last started turn. */
+function profilTrackDla(dla, numTroll) {
+    if (!dla || numTroll === undefined) return;
+    const enCours = profilReadDate(numTroll, 'dlaEnCours', 'DLA.encours');
+    if (enCours && dla.getTime() > enCours.getTime()) {
+        profilStoreDate(numTroll, 'dlaAncienne', enCours);
+    }
+    profilStoreDate(numTroll, 'dlaEnCours', dla);
+}
+
+/** v1 `setAccel` + `refreshAccel`: DLA and PV acceleration, Kastar only unless dev mode. */
+function profilRenderAccel(doc, ctx) {
+    const race = profilText(doc, '#descr #race');
+    if (race !== 'Kastar' && !app.dev.enabled) return;
+
+    const dla = profilDate(doc.querySelector('#dla #dla>b')?.textContent);
+    if (!dla) {
+        ctx.log.warn('Kastar : DLA introuvable, mode accéléré ignoré');
+        return;
+    }
+    const next = profilDate(doc.querySelector('#dla #dla_next')?.textContent);
+    const serverTime = profilDate(doc.querySelector('#hserveur')?.textContent) ?? new Date();
+    const fatigue = profilInt(doc, '#pos #fatigue') ?? 0;
+    const bmFatigue = profilInt(doc, '#pos #fatiguebm') ?? 0;
+    const pv = profilInt(doc, '#pos #pv_courant') ?? 0;
+    const pvMax = profilInt(doc, '#carac #pv_tot') ?? 0;
+    const reg = 2 * (profilInt(doc, '#carac #reg') ?? 0)
+        + (profilInt(doc, '#carac #reg_p') ?? 0)
+        + (profilInt(doc, '#carac #reg_m') ?? 0);
+
+    // Over-DLA: the page still shows the previous turn; estimate from the next DLA.
+    const overDla = serverTime.getTime() > dla.getTime() + 300000;
+    if (!overDla) profilTrackDla(dla, ctx.numTroll);
+    let fat = overDla ? Math.floor(fatigue / 1.25) : fatigue;
+    fat = 20;
+    const accelDla = overDla ? (next ?? dla) : dla;
+    let lastDla = overDla ? dla : profilReadDate(ctx.numTroll, 'dlaAncienne', 'DLA.ancienne');
+    const pvActuel = overDla ? Math.min(pv + reg, pvMax) : pv;
+    const bm = profilBmFatigue(bmFatigue, ctx.numTroll);
+    if (overDla) bm.list.shift();
+    let minPpv = profilMinParPV(fat, bm.list[0]);
+    // v1 used the BM value even when it was 0; clamp so the divisions stay finite.
+    const minParPV = bm.list[0] === undefined
+        ? minPpv[0]
+        : Math.max(1, minPpv[1] ?? minPpv[0]);
+
+    const tbody = doc.querySelector('#pos table > tbody');
+    if (!tbody) return;
+    const insertPt = app.ui.el('td');
+    const row = app.ui.el('tr', {}, [
+        app.ui.el('th', { text: '[MZ] Fatigue et AM' }),
+        insertPt,
+    ]);
+    tbody.append(row);
+
+    if (overDla) {
+        insertPt.append(app.ui.el('b', {
+            text: 'Votre DLA est dépassée, calculs basés sur des estimations.',
+            style: { color: 'red' },
+        }), app.ui.el('br'));
+        profilStoreDate(ctx.numTroll, 'dlaAncienne', dla);
+    }
+
+    let skip = false;
+    if (pv <= 0) {
+        insertPt.append('Aucun calcul possible : vous êtes mort voyons !');
+        skip = true;
+    }
+
+    let lastZone;
+    let lastLabel;
+    let maxZone;
+    let cumulZone;
+
+    function refresh() {
+        let pvsmax;
+        if (lastDla) {
+            pvsmax = Math.min(pvActuel - 1,
+                Math.ceil(Math.floor((accelDla - lastDla) / 60000) / minParPV));
+            maxZone.textContent = `${pvsmax} PV`;
+        } else {
+            pvsmax = pvActuel - 1;
+            maxZone.textContent = 'inconnue';
+        }
+        const pvs = Math.ceil(Math.ceil((accelDla - serverTime) / 60000) / minParPV);
+        cumulZone.replaceChildren();
+        if (pvs <= pvsmax) {
+            cumulZone.append("Vous devez accélérer d'au moins ",
+                app.ui.el('b', { text: `${pvs} PV` }),
+                ' pour activer immédiatement un nouveau tour.');
+            if (pvs !== 1) {
+                const gainSec = Math.floor((accelDla - serverTime) / 1000) - (pvs - 1) * 60 * minParPV;
+                cumulZone.append(` (${pvs - 1} PV dans ${Math.floor(gainSec / 60)}min`
+                    + `${String(gainSec % 60).padStart(2, '0')}s)`);
+            }
+        } else {
+            const avant = accelDla - serverTime - pvsmax * minParPV * 60000;
+            cumulZone.append('Après votre accélération maximale, il vous faudra encore attendre '
+                + `${profilDureeHM(avant / 60000)} avant de réactiver.`);
+        }
+    }
+
+    function inputMode() {
+        const base = lastDla ?? accelDla;
+        const field = (value, size, maxLength) => app.ui.el('input', {
+            class: 'TextboxV2',
+            style: { width: `${size + 2}ch` },
+            attr: {
+                type: 'text',
+                inputmode: 'numeric',
+                size: String(size),
+                maxlength: String(maxLength),
+                value: String(value),
+            },
+        });
+        const day = field(base.getDate(), 2, 2);
+        const month = field(base.getMonth() + 1, 2, 2);
+        const year = field(base.getFullYear(), 4, 4);
+        const hour = field(base.getHours(), 2, 2);
+        const minute = field(base.getMinutes(), 2, 2);
+        const second = field(base.getSeconds(), 2, 2);
+        const save = app.ui.el('input', {
+            class: 'mh_form_submit',
+            style: { cursor: 'pointer' },
+            attr: { type: 'button', value: 'Enregistrer' },
+            on: {
+                click: () => {
+                    const [j, m, a, h, min, s] = [day, month, year, hour, minute, second]
+                        .map((input) => Number.parseInt(input.value, 10));
+                    const date = new Date(a, m - 1, j, h, min, s);
+                    if ([j, m, a, h, min, s].some(Number.isNaN)
+                        || date.getDate() !== j || date.getMonth() !== m - 1) {
+                        ctx.log.notify('Kastar : date de DLA invalide');
+                        return;
+                    }
+                    lastDla = date;
+                    profilStoreDate(ctx.numTroll, 'dlaAncienne', date);
+                    lastLabel.textContent = profilDateTexte(date);
+                    lastZone.replaceChildren(lastLabel);
+                    refresh();
+                },
+            },
+        });
+        lastZone.replaceChildren(day, '/', month, '/', year, ' - ',
+            hour, ':', minute, ':', second, ' - ', save);
+    }
+
+    if (!skip) {
+        insertPt.append('Dernière DLA enregistrée : ');
+        lastZone = app.ui.el('span', { style: { cursor: 'pointer' } });
+        lastLabel = app.ui.el('b', { text: lastDla ? profilDateTexte(lastDla) : 'aucune' });
+        lastLabel.addEventListener('click', inputMode);
+        lastZone.append(lastLabel);
+        insertPt.append(lastZone, app.ui.el('br'));
+
+        insertPt.append('Accélération maximale possible : ');
+        maxZone = app.ui.el('b');
+        insertPt.append(maxZone, app.ui.el('br'));
+        cumulZone = app.ui.el('span');
+        insertPt.append(cumulZone);
+        refresh();
+    }
+
+    if (!(fat > 0 || bm.list[0] > 0)) return;
+
+    const errorNode = app.ui.el('div');
+    insertPt.append(errorNode);
+
+    const desktop = app.ui.isDesktop;
+    let tourRow;
+    let fatRow;
+    let minRow;
+    let detailCursor = row;
+    const nbsp = '\u00A0';
+    const labelCell = (line, text, className) => line.append(app.ui.el('td', {
+        class: className,
+        text,
+        style: { fontWeight: 'bold', textAlign: 'left' },
+    }));
+
+    if (desktop) {
+        const table = app.ui.el('table', {
+            class: 'mh_tdborder',
+            style: { textAlign: 'center' },
+            attr: { border: '0', cellspacing: '1', cellpadding: '1' },
+        });
+        const tableBody = app.ui.el('tbody');
+        table.append(tableBody);
+        tourRow = app.ui.el('tr', { class: 'mh_tdtitre', style: { fontWeight: 'bold' } });
+        fatRow = app.ui.el('tr', { class: 'mh_tdpage' });
+        minRow = app.ui.el('tr', { class: 'mh_tdpage' });
+        labelCell(tourRow, 'Tour :');
+        labelCell(fatRow, 'Fatigue :', 'mh_tdtitre');
+        labelCell(minRow, '1 PV =', 'mh_tdtitre');
+        tableBody.append(tourRow, fatRow, minRow);
+        // Under the deduced characteristics: the position table has no room for it.
+        const target = doc.querySelector('#carac .collapsible-content-inner') ?? doc.querySelector('#pos');
+        target?.append(app.ui.el('p'), app.ui.el('h3', { class: 'mh_tdtitre', text: '[MZ] Fatigue et AM' }), table);
+    } else {
+        detailCursor = profilDetailRow(row, '[MZ] Tour',
+            `${'Fatigue'.padEnd(12, nbsp)}|${'1 PV ='.padStart(12, nbsp)}`, undefined, true);
+    }
+
+    let column = 0;
+    while (column < 9 && (fat > 0 || bm.list[column])) {
+        const tourText = column === 0 ? 'En cours' : `${nbsp}${nbsp}+${column}${nbsp}${nbsp}`;
+        let fatText;
+        let minText;
+        if (bm.list[column]) {
+            const known = bm.fresh || (!overDla && column === 0);
+            const bmMinutes = Math.max(1, minPpv[1] ?? minPpv[0]);
+            fatText = known ? `${fat}+${bm.list[column]}` : `${fat}+${bm.list[column]} (?)`;
+            minText = known ? `${bmMinutes}'` : `${minPpv[1] ?? minPpv[0]}' (${minPpv[0]}')`;
+        } else {
+            fatText = `${fat}`;
+            minText = `${minPpv[0]}'`;
+        }
+        if (desktop) {
+            if (overDla && column === 0) {
+                tourRow.append(app.ui.el('td', {}, [app.ui.el('i', { text: 'A activer' })]));
+            } else {
+                tourRow.append(app.ui.el('td', { text: tourText }));
+            }
+            fatRow.append(app.ui.el('td', { text: fatText }));
+            minRow.append(app.ui.el('td', { text: minText }));
+        } else {
+            detailCursor = profilDetailRow(detailCursor, `[MZ] ${tourText}`,
+                `${fatText.padEnd(12, nbsp)}|${minText.padStart(12, nbsp)}`, undefined, true);
+        }
+        column++;
+        fat = Math.floor(fat / 1.25);
+        minPpv = profilMinParPV(fat, bm.list[column]);
+    }
+
+    if (fat > 1 || (fat === 1 && !overDla)) {
+        if (desktop) {
+            tourRow.append(app.ui.el('td', { text: `${nbsp}${nbsp}...${nbsp}${nbsp}`, style: { fontWeight: 'bold' } }));
+            fatRow.append(app.ui.el('td', { text: '-' }));
+            minRow.append(app.ui.el('td', { text: '-' }));
+        }
+    }
+
+    column = overDla
+        ? Math.max(profilRetourAZero(fatigue) - 1, column)
+        : Math.max(profilRetourAZero(fatigue), column);
+    const finalTour = `${nbsp}${nbsp}+${column}${nbsp}${nbsp}`;
+    if (desktop) {
+        tourRow.append(app.ui.el('td', { text: finalTour }));
+        fatRow.append(app.ui.el('td', { text: '0' }));
+        minRow.append(app.ui.el('td', { text: "30'" }));
+    } else {
+        profilDetailRow(detailCursor, `[MZ] ${finalTour}`,
+            `${'0'.padEnd(12, nbsp)}|${"30'".padStart(12, nbsp)}`, undefined, true);
+    }
+
+    if (!bm.fresh && bmFatigue) {
+        errorNode.append(app.ui.el('b', {
+            text: 'Attention, ce tableau est probablement faux. Visitez la page des Bonus/Malus '
+                + 'pour mettre à jour votre fatigue.',
+            style: { color: 'red' },
+        }));
+    }
 }
 
 /** Days since the troll was created, v1 `NBjours`; undefined when the date is unreadable. */
@@ -1630,7 +1997,7 @@ function profilRenderExp(doc) {
 }
 
 /** Page additions only; the storage snapshot above is independent, so failing here loses nothing. */
-function profilRender() {
+function profilRender(ctx) {
     profilRenderCaracs(document);
     profilRenderDescription(document);
     profilRenderLieux(document);
@@ -1639,6 +2006,8 @@ function profilRender() {
     profilRenderFatigue(document);
     profilRenderVie(document);
     profilRenderTalents(document);
+    // v1 also ran the accelerated mode last: it adds a lot of DOM.
+    profilRenderAccel(document, ctx);
 }
 
 app.register({
@@ -1659,6 +2028,17 @@ app.register({
             phase: PHASE.render,
             guards: [],
             run: profilRender,
+        },
+        {
+            // v1 `do_menu` → `updateData`: the menu carries the current DLA on every page,
+            // so a turn change is seen even when the profile is never opened.
+            id: 'profil/dla',
+            match: (page) => page.is('MH_Play/Play_menu'),
+            phase: PHASE.parse,
+            guards: [],
+            run: (ctx) => profilTrackDla(
+                profilDate(document.querySelector('#DLA_xyn')?.textContent),
+                ctx.numTroll ?? storedNumTroll(app.storage)),
         },
     ],
 });
