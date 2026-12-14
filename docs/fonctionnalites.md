@@ -2,6 +2,8 @@
 
 Userscript client pour MountyHall, v1.7.53. Liste extraite de `Tout_MZ.user.js`.
 
+Légende : ✅ = déjà porté dans la v2 (`src/`) ; 🆕 = fonctionnalité nouvelle, absente de la v1.
+
 ## Vue
 - Colonnes ajoutées : niveau des monstres, PV/PA des trolls, distance.
 - Filtres : nom, X/Y/N min/max, niveau, famille, service des lieux, Gowaps apprivoisés/sauvages, flous, engagés, hors mission, regroupement Gowaps/Gnus.
@@ -39,10 +41,12 @@ Userscript client pour MountyHall, v1.7.53. Liste extraite de `Tout_MZ.user.js`.
 - Nettoyage des missions terminées, marquage des cibles dans la vue.
 
 ## Profil
-- Caractéristiques recalculées (moyennes, BP/BM), fatigue optimale, PV/PA, expérience.
-- Totaux des compétences/sortilèges et infobulles des talents.
-- Lien vers l'Anatrolliseur.
-- Mode accéléré Kastar (DLA, PV).
+- ✅ Caractéristiques : moyenne dans la colonne Total, fatigue optimale, durée de blessure, compensation et marge de tour.
+- ✅ Description : nombre de jours dans le hall ; lien « Lieux à proximité ».
+- ✅ Expérience : niveau de cible minimal et PX restants (petite ligne), PI par jour, jours par meurtre et par mort.
+- ✅ Totaux des compétences/sortilèges et effets des talents en lignes de détail (sans survol, mobile compris).
+- ✅ Lien vers l'Anatrolliseur, compétences et sortilèges compris.
+- ✅ Mode accéléré Kastar (DLA, PV), forcé par le mode développeur.
 
 ## Malus / Mouches
 - Résumé des malus/bonus, décumul, tri des caracs.
@@ -56,10 +60,15 @@ Userscript client pour MountyHall, v1.7.53. Liste extraite de `Tout_MZ.user.js`.
 - Menu d'accès rapide configurable (icône + liens).
 - Compte à rebours de DLA (volet, titre, favicon) et confirmation de décalage de DLA.
 - Alerte du prochain Mundidey.
-- Page Options : menu, vue, interface tactique, SCIZ (JWT et affichages), CdM auto, avertissements.
+- ✅ Page Options : rendu générique des schémas déclarés, un bloc repliable, bouton Sauvegarder et option d'avertissements ; menu, vue, interface tactique, SCIZ et CdM auto restent à porter.
 - Interface Tactique Bricol'Trolls (PJView) : PV, PA, DLA, fatigue, concentration du groupe.
 - News MZ, changelog, jubilaires.
 - Remplacement des liens MH par les miroirs MZ.
 - Sauvegarde des paramètres dans MH en mode intégré.
 - API pour scripts tiers (`MZ_Etat`, callbacks d'init).
-- Avertissements d'erreur intégrés et logs de debug.
+- ✅ Avertissements d'erreur intégrés et logs de debug.
+
+## Ajouts v2
+- 🆕 Mode développeur, réservé aux trolls mainteneurs : interrupteur des affichages expérimentaux (par exemple une table réservée à une autre race).
+- 🆕 Options de mot de passe : hachage `md5` (compatible v1), `sha-1`, `sha-256` ou `sha-512` à l'enregistrement ; un champ vide conserve la valeur stockée.
+- 🆕 Stockage isolé sous le préfixe `v2.`, permettant à la v1 et à la v2 de tourner côte à côte.
