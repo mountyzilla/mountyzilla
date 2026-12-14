@@ -4,7 +4,8 @@
 # en cas de changement, trie les fichiers par nom, concatène dans ..\Tout_MZ.user.js
 
 param(
-    [string]$Path = "D:\Dev\Clients\mh\mountyzillaGM\src"
+    # Resolved next to this script, so the watcher gets an absolute path from any cwd.
+    [string]$Path = (Join-Path $PSScriptRoot "src")
 )
 
 # Vérification du répertoire
