@@ -157,7 +157,13 @@ function profilDetailRow(row, label, text, tdAttr) {
         app.ui.el('th', { text: label }),
         app.ui.el('td', { text, ...(tdAttr ? { attr: tdAttr } : {}) }),
     ]);
-    row.after(detail);
+    // FooTable moves a row's hidden cells into a sibling detail row and hides the
+    // other rows at mobile breakpoints: join that nested table when it exists.
+    const footable = row.nextElementSibling?.matches('tr.footable-detail-row')
+        ? row.nextElementSibling.querySelector('table.footable-details > tbody')
+        : null;
+    if (footable) footable.append(detail);
+    else row.after(detail);
     return detail;
 }
 
@@ -538,6 +544,7 @@ function profilRender() {
     profilRenderAnatrolliseur(document);
     profilRenderFatigue(document);
     profilRenderVie(document);
+    profilRenderTalents(document);
 }
 
 app.register({

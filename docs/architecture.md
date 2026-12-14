@@ -113,7 +113,8 @@ Rules:
 
 Today `src/` holds `00-closure-open.js` (metadata, licence, closure open), `01-base-mz.js` (boot,
 registries and the `troll` handler), `02-options.js` (the options page), `03-profil.js` (profile
-caracs and position snapshot), the opt-in `97-live-tests.js`, `98-dispatch.js` (dispatch) and
+caracs and position snapshot), `04-talents.js` (competence/spell totals and effects), the opt-in
+`97-live-tests.js`, `98-dispatch.js` (dispatch) and
 `99-closure-close.js`; the build output is
 `mz.user.js`. The feature fragments above appear one at a time as each feature moves out of the v1
 monolith; the shell tail joins `98-dispatch.js` when that tail is written.
