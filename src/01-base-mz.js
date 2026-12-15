@@ -747,7 +747,6 @@ switch (detectEnvironment()) {
 
 /** Read the troll identity exposed by the page, and save what is available. */
 function updateTroll() {
-    // throw new Error('Test : updateTroll'); // temporary: to test the dispatch notification
     const id = readNumTrollFromDom();
     if (id === undefined) {
         app.log.warn('Troll : numéro introuvable sur cette page');

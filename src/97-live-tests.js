@@ -13,7 +13,7 @@ app.register({
             guards: [],
             run(ctx) {
                 const keys = ['optionBool', 'optionText', 'optionNumber', 'optionPassword'];
-                const button = app.ui.id('opts')?.querySelector('button');
+                const button = app.ui.id('opts')?.querySelector('input.mh_form_submit');
                 if (!button) { ctx.log.warn('Options de test : bouton Sauvegarder introuvable'); return; }
                 // The save is async; read once its writes have settled, then report.
                 button.addEventListener('click', () => window.setTimeout(() => {

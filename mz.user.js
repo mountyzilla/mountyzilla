@@ -790,7 +790,6 @@ switch (detectEnvironment()) {
 
 /** Read the troll identity exposed by the page, and save what is available. */
 function updateTroll() {
-    // throw new Error('Test : updateTroll'); // temporary: to test the dispatch notification
     const id = readNumTrollFromDom();
     if (id === undefined) {
         app.log.warn('Troll : numéro introuvable sur cette page');
@@ -940,28 +939,10 @@ function renderOptionsPage() {
 
     const pending = new Map();
     let saving = false;
-    const saveButton = app.ui.el('button', {
-        class: 'btn',
-        style: {
-            display: 'none',
-            position: 'absolute',
-            right: '10px',
-            top: '6px',
-            zIndex: 1,
-            // The mobile pack gives submit buttons a tall padded box; keep ours inside the header.
-            ...(app.ui.isDesktop ? {} : {
-                top: '1px',
-                border: '2px solid var(--color-link-troll-inactif)',  // #008040
-                background: 'rgba(0, 128, 64, .1)',  // #008040
-                fontSize: '10px',
-                lineHeight: '1',
-                whiteSpace: 'nowrap',
-                alignItems: 'center',
-                boxSizing: 'border-box',
-            }),
-        },
-        attr: { type: 'submit', name: app.ui.isDesktop ? 'as_Action' : 'as_action' },
-        text: 'Sauvegarder',
+    const saveButton = app.ui.el('input', {
+        class: 'mh_form_submit',
+        style: { display: 'none', cursor: 'pointer' },
+        attr: { type: 'button', value: 'Sauvegarder' },
         on: {
             click: (event) => {
                 event.preventDefault();
@@ -1064,14 +1045,14 @@ function renderOptionsPage() {
         app.ui.el('input', { class: 'toggle', attr: { id: 'mz_inner_opts', type: 'checkbox', checked: '' } }),
         app.ui.el('label', {
             class: 'lbl-toggle mh_tdtitre',
-            style: { paddingRight: '10em', boxSizing: 'border-box' },
             attr: { for: 'mz_inner_opts' },
         }, [
             app.ui.el('h3', { text: 'Mountyzilla : Options' }),
+            app.ui.el('div', {
+                style: { display: 'inline-block', paddingLeft: '7px', paddingRight: '7px', cursor: 'default' },
+            }, [saveButton]),
         ]),
         app.ui.el('div', { class: 'collapsible-content' }, [inner]),
-        // After the content on purpose: keeps `input + label + .collapsible-content` intact.
-        saveButton,
     ]);
 
     insertPoint.parentNode.insertBefore(block, insertPoint);
@@ -2834,7 +2815,7 @@ app.register({
             guards: [],
             run(ctx) {
                 const keys = ['optionBool', 'optionText', 'optionNumber', 'optionPassword'];
-                const button = app.ui.id('opts')?.querySelector('button');
+                const button = app.ui.id('opts')?.querySelector('input.mh_form_submit');
                 if (!button) { ctx.log.warn('Options de test : bouton Sauvegarder introuvable'); return; }
                 // The save is async; read once its writes have settled, then report.
                 button.addEventListener('click', () => window.setTimeout(() => {
