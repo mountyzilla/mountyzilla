@@ -12,7 +12,7 @@ app.register({
             phase: PHASE.late,
             guards: [],
             run(ctx) {
-                const keys = ['optionBool', 'optionText', 'optionNumber', 'optionPassword'];
+                const keys = ['optionBool', 'optionText', 'optionNumber', 'optionPassword', 'optionListOne', 'optionListAny'];
                 const button = app.ui.id('opts')?.querySelector('input.mh_form_submit');
                 if (!button) { ctx.log.warn('Options de test : bouton Sauvegarder introuvable'); return; }
                 // The save is async; read once its writes have settled, then report.
@@ -50,6 +50,20 @@ app.register({
             label: "Option test mot de passe",
             // v1-compatible MD5: one byte per UTF-16 code unit, not UTF-8 (see md5Hex).
             hash: 'md5',
+            scope: 'troll',
+        },
+        optionListOne: {
+            type: 'list',
+            label: "Option test liste (choix unique)",
+            oneOf: ['choix 1', 'choix 2', 'choix 3'],
+            default: 'choix 1',
+            scope: 'troll',
+        },
+        optionListAny: {
+            type: 'list',
+            label: "Option test liste (choix multiple)",
+            anyOf: ['choix 1', 'choix 2', 'choix 3'],
+            default: ['choix 1', 'choix 3'],
             scope: 'troll',
         },
     },

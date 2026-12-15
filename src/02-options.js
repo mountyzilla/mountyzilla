@@ -49,6 +49,33 @@ function createOptionControl(entry, value) {
         };
     }
 
+    if (type === 'list') {
+        // oneOf selects a single value, anyOf selects an array of values.
+        const multiple = Array.isArray(entry.schema.anyOf);
+        const choices = multiple ? entry.schema.anyOf : entry.schema.oneOf;
+        const selected = multiple ? (Array.isArray(value) ? value : []) : [value];
+        const options = choices.map((choice, index) => {
+            const option = app.ui.el('option', { text: String(choice), attr: { value: String(index) } });
+            option.selected = selected.some((item) => item === choice);
+            return option;
+        });
+        const select = app.ui.el('select', {
+            class: 'form-control',
+            attr: {
+                id,
+                ...(multiple ? { multiple: '', size: '2' } : {}),
+                required: '',
+            },
+        }, options);
+        return {
+            id,
+            node: select,
+            read: () => multiple
+                ? [...select.selectedOptions].map((option) => choices[Number(option.value)])
+                : choices[Number(select.value)],
+        };
+    }
+
     return undefined;
 }
 

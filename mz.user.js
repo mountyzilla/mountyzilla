@@ -55,7 +55,7 @@ const LOG_MIN_LEVEL = LOG_LEVELS.debug; // lower to LOG_LEVELS.debug while devel
 
 const PHASE = Object.freeze({ parse: 100, fetch: 200, render: 300, late: 400 });
 const GUARD_NAMES = Object.freeze(['troll', 'desktopOnly', 'optionEnabled', 'pageVersion']);
-const OPTION_TYPES = Object.freeze(['bool', 'text', 'number', 'password']);
+const OPTION_TYPES = Object.freeze(['bool', 'text', 'number', 'password', 'list']);
 const OPTION_SCOPES = Object.freeze(['global', 'troll']);
 const OPTION_HASHES = Object.freeze(['md5', 'sha-1', 'sha-256', 'sha-512']);
 // shortcut: optionEnabled/pageVersion are named but not implemented yet; their handlers are skipped.
@@ -698,6 +698,24 @@ function registerOption(group, featureId, key, schema) {
         reject(`hachage réservé aux mots de passe (${schema.hash})`);
         return;
     }
+    if (schema.type === 'list') {
+        const hasOneOf = schema.oneOf !== undefined;
+        const hasAnyOf = schema.anyOf !== undefined;
+        if (hasOneOf === hasAnyOf) { reject('liste : déclarer soit oneOf soit anyOf'); return; }
+        const choices = hasOneOf ? schema.oneOf : schema.anyOf;
+        if (!Array.isArray(choices) || choices.length === 0
+            || choices.some((choice) => choice === null || choice === undefined
+                || choice === '' || typeof choice === 'object')) {
+            reject('liste : choix invalide');
+            return;
+        }
+        if (schema.default !== undefined) {
+            const validDefault = hasOneOf
+                ? choices.includes(schema.default)
+                : Array.isArray(schema.default) && schema.default.every((choice) => choices.includes(choice));
+            if (!validDefault) { reject('liste : valeur par défaut invalide'); return; }
+        }
+    }
     if (optionSchemas.has(fullKey)) { reject('clé déjà enregistrée'); return; }
 
     const normalized = { ...schema, scope };
@@ -892,6 +910,33 @@ function createOptionControl(entry, value) {
             id,
             node: input,
             read: () => type === 'number' ? input.valueAsNumber : input.value,
+        };
+    }
+
+    if (type === 'list') {
+        // oneOf selects a single value, anyOf selects an array of values.
+        const multiple = Array.isArray(entry.schema.anyOf);
+        const choices = multiple ? entry.schema.anyOf : entry.schema.oneOf;
+        const selected = multiple ? (Array.isArray(value) ? value : []) : [value];
+        const options = choices.map((choice, index) => {
+            const option = app.ui.el('option', { text: String(choice), attr: { value: String(index) } });
+            option.selected = selected.some((item) => item === choice);
+            return option;
+        });
+        const select = app.ui.el('select', {
+            class: 'form-control',
+            attr: {
+                id,
+                ...(multiple ? { multiple: '', size: '2' } : {}),
+                required: '',
+            },
+        }, options);
+        return {
+            id,
+            node: select,
+            read: () => multiple
+                ? [...select.selectedOptions].map((option) => choices[Number(option.value)])
+                : choices[Number(select.value)],
         };
     }
 
@@ -2814,7 +2859,7 @@ app.register({
             phase: PHASE.late,
             guards: [],
             run(ctx) {
-                const keys = ['optionBool', 'optionText', 'optionNumber', 'optionPassword'];
+                const keys = ['optionBool', 'optionText', 'optionNumber', 'optionPassword', 'optionListOne', 'optionListAny'];
                 const button = app.ui.id('opts')?.querySelector('input.mh_form_submit');
                 if (!button) { ctx.log.warn('Options de test : bouton Sauvegarder introuvable'); return; }
                 // The save is async; read once its writes have settled, then report.
@@ -2852,6 +2897,20 @@ app.register({
             label: "Option test mot de passe",
             // v1-compatible MD5: one byte per UTF-16 code unit, not UTF-8 (see md5Hex).
             hash: 'md5',
+            scope: 'troll',
+        },
+        optionListOne: {
+            type: 'list',
+            label: "Option test liste (choix unique)",
+            oneOf: ['choix 1', 'choix 2', 'choix 3'],
+            default: 'choix 1',
+            scope: 'troll',
+        },
+        optionListAny: {
+            type: 'list',
+            label: "Option test liste (choix multiple)",
+            anyOf: ['choix 1', 'choix 2', 'choix 3'],
+            default: ['choix 1', 'choix 3'],
             scope: 'troll',
         },
     },

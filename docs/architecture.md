@@ -245,8 +245,8 @@ app.options.list();                             // [{ group, featureId, key, ful
 - **`group`** is the UI segment and the first key segment. It defaults to `divers`; the base
   features declare `core`. A feature is registered with its group once; a later `app.register` for
   the same feature inherits it, and a contradiction warns and keeps the first group.
-- **`type`** is `bool`, `text`, `number` or `password`. **`label`** is French and required (the
-  options page prints it as-is). **`default`** is optional and kept as given. **`hash`** is
+- **`type`** is `bool`, `text`, `number`, `password` or `list`. **`label`** is French and required
+  (the options page prints it as-is). **`default`** is optional and kept as given. **`hash`** is
   required for `password` and forbidden otherwise: `md5`, `sha-1`, `sha-256` or `sha-512`; the
   page stores the hex digest of the typed plaintext instead of the plaintext, so no credential is
   ever written in clear. Hashing happens in `app.options.set`, so every writer passes plaintext and
@@ -254,6 +254,9 @@ app.options.list();                             // [{ group, featureId, key, ful
   implemented locally and stays byte-compatible with v1 (one byte per UTF-16 code unit, so
   non-ASCII is truncated rather than UTF-8 encoded); SHA-* goes through WebCrypto, so it needs a
   secure context (HTTPS).
+- **List options** declare either `oneOf` or `anyOf` (exactly one of the two), with a non-empty
+  array of scalar choices. `oneOf` renders a single select and stores one choice; `anyOf` renders a
+  multiple select and stores an array of choices. The optional `default` must match the mode.
 - **`visible`** is an optional predicate: the options page skips the entry when it returns false.
   The developer-mode switch uses it to stay hidden from non-maintainers; `app.dev.enabled` also
   checks the maintainer id, so setting the stored key by hand changes nothing.
@@ -272,9 +275,9 @@ app.options.list();                             // [{ group, featureId, key, ful
   turns the typed plaintext into the stored digest, which is why `hash` is required. Any other
   transformation stays with the feature that declares the option.
 - **Registration rejects** an unknown `type`, a missing `label`, an unknown `scope`, an invalid
-  `group`, a `hash` on a non-password option, a password without `hash`, an unknown `hash` value
-  and a duplicate `<group>.<featureId>.<key>`, each with a French warning; the first registration
-  wins.
+  `group`, a `hash` on a non-password option, a password without `hash`, an unknown `hash` value,
+  a `list` without exactly one of `oneOf`/`anyOf`, empty or invalid choices or default, and a
+  duplicate `<group>.<featureId>.<key>`, each with a French warning; the first registration wins.
 - **`app.options` is the only writer.** A feature that calls `storage.set` on an option key
   bypasses defaults and the save path, so it must not.
 - **A per-troll read needs `NUM_TROLL`.** Before it is known (login page, logged out) the per-troll

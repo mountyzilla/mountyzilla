@@ -12,7 +12,7 @@ const LOG_MIN_LEVEL = LOG_LEVELS.debug; // lower to LOG_LEVELS.debug while devel
 
 const PHASE = Object.freeze({ parse: 100, fetch: 200, render: 300, late: 400 });
 const GUARD_NAMES = Object.freeze(['troll', 'desktopOnly', 'optionEnabled', 'pageVersion']);
-const OPTION_TYPES = Object.freeze(['bool', 'text', 'number', 'password']);
+const OPTION_TYPES = Object.freeze(['bool', 'text', 'number', 'password', 'list']);
 const OPTION_SCOPES = Object.freeze(['global', 'troll']);
 const OPTION_HASHES = Object.freeze(['md5', 'sha-1', 'sha-256', 'sha-512']);
 // shortcut: optionEnabled/pageVersion are named but not implemented yet; their handlers are skipped.
@@ -654,6 +654,24 @@ function registerOption(group, featureId, key, schema) {
     } else if (schema.hash !== undefined) {
         reject(`hachage réservé aux mots de passe (${schema.hash})`);
         return;
+    }
+    if (schema.type === 'list') {
+        const hasOneOf = schema.oneOf !== undefined;
+        const hasAnyOf = schema.anyOf !== undefined;
+        if (hasOneOf === hasAnyOf) { reject('liste : déclarer soit oneOf soit anyOf'); return; }
+        const choices = hasOneOf ? schema.oneOf : schema.anyOf;
+        if (!Array.isArray(choices) || choices.length === 0
+            || choices.some((choice) => choice === null || choice === undefined
+                || choice === '' || typeof choice === 'object')) {
+            reject('liste : choix invalide');
+            return;
+        }
+        if (schema.default !== undefined) {
+            const validDefault = hasOneOf
+                ? choices.includes(schema.default)
+                : Array.isArray(schema.default) && schema.default.every((choice) => choices.includes(choice));
+            if (!validDefault) { reject('liste : valeur par défaut invalide'); return; }
+        }
     }
     if (optionSchemas.has(fullKey)) { reject('clé déjà enregistrée'); return; }
 
