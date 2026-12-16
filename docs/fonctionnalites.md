@@ -73,3 +73,4 @@ Légende : ✅ = déjà porté dans la v2 (`src/`) ; 🆕 = fonctionnalité nouv
 - 🆕 Options de mot de passe : hachage `md5` (compatible v1), `sha-1`, `sha-256` ou `sha-512` à l'enregistrement ; un champ vide conserve la valeur stockée.
 - 🆕 Options de liste : le développeur déclare `oneOf` (choix unique) ou `anyOf` (choix multiple) ; la page rend une liste déroulante simple ou multiple.
 - 🆕 Stockage isolé sous le préfixe `v2.`, permettant à la v1 et à la v2 de tourner côte à côte.
+- 🆕 Instantané de la vue extrait par troll sous `v2.<troll>.vue` : lignes en données brutes (sans HTML), horodatées par `extractionDate`, utilisables par les autres pages.

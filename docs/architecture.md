@@ -113,7 +113,8 @@ Rules:
 
 Today `src/` holds `00-closure-open.js` (metadata, licence, closure open), `01-base-mz.js` (boot,
 registries and the `troll` handler), `02-options.js` (the options page), `03-profil.js` (profile
-caracs and position snapshot), `04-talents.js` (competence/spell totals and effects), the opt-in
+caracs and position snapshot), `04-talents.js` (competence/spell totals and effects),
+`05-vue.js` (view snapshot `v2.<troll>.vue`, the base for the rest of the view features), the opt-in
 `97-live-tests.js`, `98-dispatch.js` (dispatch) and
 `99-closure-close.js`; the build output is
 `mz.user.js`. The feature fragments above appear one at a time as each feature moves out of the v1
@@ -185,7 +186,7 @@ A single `config` object would cover all three badly. Keep them apart, because t
 different lifetimes and different failure modes:
 | Layer | Holds | Lifetime | Typical keys |
 | --- | --- | --- | --- |
-| `app.storage` | feature state | persistent | `profil`, `position`, `MISSIONS`, `enchantement.*` |
+| `app.storage` | feature state | persistent | `profil`, `position`, `vue`, `MISSIONS`, `enchantement.*` |
 | `app.options` | user settings declared by features | persistent | `COMPTEAREBOURSDLA`, `INFOCARAC`, `hideVueExtern` |
 | `app.cache` | fetched payloads | TTL / session | `CDMv2`, `SCIZ_bestiaire`, `jubilaires` |
 
@@ -202,6 +203,13 @@ Rules:
   and stays a separate key because other pages write it at a different cadence.
   Display-only cells (per-turn deltas, DLA durations, PV headroom) are read from the page when the
   profile is rendered and never stored: they change every turn, and nothing outside that page uses them.
+- **`vue` is the last extracted view snapshot per troll**, stored at `v2.<troll>.vue`, written by
+  the view handler as `{ extractionDate, rows: { monstres, trolls, tresors, champignons, lieux, cenotaphes } }`
+  with plain fields only (no HTML, no DOM nodes). It is written after MH parsing and refreshed as
+  stages add fields, so it survives to pages where the view data cannot be read from the DOM.
+  Extended mobile views (`Play_vue2.php?monstres`, …) show one block at a time and merge that block
+  into the previous snapshot without wiping the other types. Consumers on other pages treat it as
+  stale by definition and check `extractionDate`.
 - **`options` is declared**, backed by `storage`, and is the only place that knows about
   defaults, types and `MZ_Params` overrides. Nothing writes an option through `storage`
   directly, or the schema is bypassed.
