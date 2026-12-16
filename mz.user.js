@@ -149,7 +149,7 @@ function createLogger(scope) {
                         style: { margin: '0', padding: '0 24px 6px 6px', whiteSpace: 'pre-wrap' },
                     }) : null,
                     app.ui.el('div', {
-                        text: ' × ',
+                        text: '\u00a0×\u00a0',
                         style: {
                             position: 'absolute',
                             top: '0',
@@ -2000,10 +2000,10 @@ function profilRenderExp(doc) {
         const px = (profilInt(doc, '#exp #px') ?? 0)
             + (profilInt(doc, '#exp #px_perso') ?? 0)
             - 2 * niveau;
-        const reste = px >= 0 ? ` Il vous restera ${px} PX.` : '';
         profilDetailRow(ligne, '[MZ] Cibles',
-            `Niveau ${Math.ceil((2 * niveau - 10) / 3)} minimum pour gagner des PX.${reste}`,
+            `Niveau ${Math.ceil((2 * niveau - 10) / 3)} minimum pour gagner des PX.`,
             { colspan: '2' });
+        if (px >= 0) doc.querySelector('#msgentrainer')?.append(`\u00a0Il vous restera ${px} PX.`);
     }
 
     const jours = profilJoursDansHall(doc);
@@ -2145,10 +2145,10 @@ function talentDecumulRows(nom, libelle, buff) {
     return rows;
 }
 
-/** "3 D6 +1D6 +2 => 27": one die roll, its current-turn part, bonus and average. */
+/** "3 D6 +1D6 +2 → 27": one die roll, its current-turn part, bonus and average. */
 function talentJet(des, bm, mod, moyenne, die = 6) {
     const tour = mod ? ` ${talentAff(mod)}D${die}` : '';
-    return `${des} D${die}${tour} ${talentAff(bm)} => ${moyenne}`;
+    return `${des} D${die}${tour} ${talentAff(bm)} → ${moyenne}`;
 }
 
 /** v1 AdA/AdD: talent groups a cast boosts, keyed by the base percentage they follow. */
@@ -2191,7 +2191,7 @@ function talentAdRows(c, kind, base) {
             const moyenne = Math.floor((attaque ? 3.5 : 2) * dsup + fixe);
             parts.push(`${noms.join(', ')} : ${talentAff(dsup)}D${die} ${talentAff(Math.floor(fixe))} (${talentAff(moyenne)})`);
         }
-        rows.push({ label: `${i}e ${attaque ? 'AdA' : 'AdD'}`, text: parts.join(' - ') });
+        rows.push({ label: `${i}e ${attaque ? 'AdA' : 'AdD'}`, text: parts.join(' · ') });
     }
     return rows;
 }
@@ -2317,7 +2317,7 @@ function profilTalentRows(code, info, c) {
                 const pc = c.getTalent(info.nom, i);
                 if (lastmax !== 0 && pc <= lastmax) continue;
                 const des = Math.min(Math.floor(c.att * 1.5), c.att + 3 * i);
-                const jetatt = Math.round(3.5 * (des + modA)) + c.attbp + c.attbm;
+                const jetatt = 3.5 * (des + modA) + c.attbp + c.attbm;
                 espatt += (pc - lastmax) * jetatt;
                 add(`Attaque niv. ${i} (${pc - lastmax}%)`, talentJet(des, c.attbp + c.attbm, modA, jetatt));
                 lastmax = pc;
@@ -2344,7 +2344,7 @@ function profilTalentRows(code, info, c) {
             const bsModA = c.atttour ? Math.floor(base * c.atttour / 100) : 0;
             const bsModD = c.degtour ? Math.floor(Math.floor(c.att / 2) * c.degtour / 100) : 0;
             const bm = Math.floor((c.attbp + c.attbm) / 2);
-            add('Attaque', talentJet(base, bm, bsModA, Math.round(3.5 * (base + bsModA) + bm)));
+            add('Attaque', talentJet(base, bm, bsModA, 3.5 * (base + bsModA + bm)));
             const degBase = Math.floor(c.att / 2);
             const jet = 2 * (degBase + bsModD) + Math.floor((c.degbp + c.degbm) / 2);
             add('Dégâts', talentJet(degBase, Math.floor((c.degbp + c.degbm) / 2), bsModD,
@@ -2396,14 +2396,14 @@ function profilTalentRows(code, info, c) {
         case 'PiegeGlue':
             add('Piège à Glue', 'Et si vous colliez vos adversaires au sol ?');
             add('Piège à Feu', "À moins que vous ne préfériez les envoyer en l'air !");
-            add('Dégâts du piège à feu', `${Math.floor((c.esq + c.vue) / 2)} D3 => `
+            add('Dégâts du piège à feu', `${Math.floor((c.esq + c.vue) / 2)} D3 → `
                 + `${2 * Math.floor((c.esq + c.vue) / 2)} (${talentResiste((c.esq + c.vue) / 2)})`);
             break;
         case 'CA': {
             const base = Math.floor(c.att / 2);
             const caModA = c.atttour ? Math.floor(base * c.atttour / 100) : 0;
             const bm = Math.floor((c.attbp + c.attbm) / 2);
-            add('Attaque', talentJet(base, bm, caModA, Math.round(3.5 * (base + caModA) + bm)));
+            add('Attaque', talentJet(base, bm, caModA, 3.5 * (base + caModA + bm)));
             add('Dégâts', talentJet(c.deg, c.degbp + c.degbm, modD, `${c.degmoytour}/${c.degmoycrittour}`, 3));
             break;
         }
@@ -2470,8 +2470,7 @@ function profilTalentRows(code, info, c) {
             break;
         case 'SInterposer': {
             const base = Math.floor(2 * (c.esq + c.reg) / 3);
-            add('Jet de réflexe', talentJet(base, c.esqbp + c.esqbm, 0,
-                Math.round(3.5 * base + (c.esqbp + c.esqbm))));
+            add('Jet de réflexe', talentJet(base, c.esqbp + c.esqbm, 0, 3.5 * base + (c.esqbp + c.esqbm)));
             break;
         }
         case 'LdP':
@@ -2503,9 +2502,9 @@ function profilTalentRows(code, info, c) {
             const base = Math.floor(c.att / 2);
             const parModA = c.atttour ? Math.floor(base * c.atttour / 100) : 0;
             const bm = Math.floor((c.attbp + c.attbm) / 2);
-            add('Jet de parade', talentJet(base, bm, parModA, Math.round(3.5 * (base + parModA) + bm)));
+            add('Jet de parade', talentJet(base, bm, parModA, 3.5 * (base + parModA) + bm));
             add('Equivalent esquive', talentJet(base + c.esq, bm + c.esqbp + c.esqbm, parModA,
-                Math.round(3.5 * (base + parModA + c.esq) + bm) + c.esqbp + c.esqbm));
+                3.5 * (base + parModA + c.esq) + bm + c.esqbp + c.esqbm));
             break;
         }
         case 'Pistage':
@@ -2517,7 +2516,7 @@ function profilTalentRows(code, info, c) {
                 + 'variété donnée de champignon à partir de quelques exemplaires préalablement enterrés.');
             break;
         case 'RA':
-            add('Régénération', `${Math.floor(c.pvtotal / 15)} D3 => +${2 * Math.floor(c.pvtotal / 15)} PV`);
+            add('Régénération', `${Math.floor(c.pvtotal / 15)} D3 → +${2 * Math.floor(c.pvtotal / 15)} PV`);
             break;
         case 'Reparation':
             add('Effet', 'Marre de ces arnaqueurs de forgerons ? Prenez quelques outils, et réparez vous-même '
@@ -2525,7 +2524,7 @@ function profilTalentRows(code, info, c) {
             break;
         case 'Retraite':
             add('Effet', "Vous jugez la situation avec sagesse et estimez qu'il serait préférable de préparer un "
-                + "repli stratégique pour déconcerter l'ennemi et lui foutre une bonne branlée ... plus tard. "
+                + "repli stratégique pour déconcerter l'ennemi et lui foutre une bonne branlée... plus tard. "
                 + 'MOUAHAHA ! Quelle intelligence démoniaque.');
             break;
         case 'RB': {
@@ -2538,12 +2537,11 @@ function profilTalentRows(code, info, c) {
             let attaque = 1;
             for (let iNiveau = 0; iNiveau <= niveau; iNiveau++) {
                 for (let i = 0; i < (iNiveau === 0 ? 1 : iNiveau); i++, attaque++) {
-                    const jetAtt = Math.round(3.5 * (dAtt + rbModA)) + vAttBm;
+                    const jetAtt = 3.5 * (dAtt + rbModA) + vAttBm;
                     const jetDeg = 2 * (dDeg + rbModD) + vDegBm;
                     add(`Attaque n°${attaque}`,
                         `Attaque : ${talentJet(dAtt, vAttBm, rbModA, jetAtt)} - Dégâts : `
-                        + `${dDeg} D3${rbModD ? ` ${talentAff(rbModD)}D3` : ''} ${talentAff(vDegBm)} => `
-                        + `${jetDeg}/${jetDeg + 2 * Math.floor(dDeg / 2)}`);
+                        + talentJet(dDeg, vDegBm, rbModD, `${jetDeg}/${jetDeg + 2 * Math.floor(dDeg / 2)}`, 3));
                 }
                 rbModA = c.atttour ? Math.floor((dAtt + c.atttourD) * c.atttour / 100) : 0;
                 dDeg = Math.floor(0.75 * dDeg);
@@ -2602,7 +2600,7 @@ function profilTalentRows(code, info, c) {
             break;
         case 'Explo': {
             const des = Math.floor(1 + (c.deg + Math.floor(c.pvbase / 10)) / 2);
-            add('Dégâts', `${des} D3 => ${2 * des} (${talentResiste(des)})`);
+            add('Dégâts', `${des} D3 → ${2 * des} (${talentResiste(des)})`);
             break;
         }
         case 'FP':
@@ -2620,28 +2618,17 @@ function profilTalentRows(code, info, c) {
             add('Portée', talentCases(1 + Math.floor(c.vuetotale / 3)));
             break;
         case 'GdS': {
-            let gModA = 0;
-            let attaque = `${c.att} D6`;
-            if (c.atttour) {
-                gModA = Math.floor(c.att * c.atttour / 100);
-                attaque += ` ${talentAff(gModA)}D6`;
-            }
-            attaque += ` ${talentAff(c.attbm)} => ${Math.round(3.5 * (c.att + gModA)) + c.attbm}`;
-            let gModD = 0;
-            let degats = `${Math.floor(c.deg / 2)} D3`;
-            if (c.degtour) {
-                gModD = Math.floor(Math.floor(c.deg / 2) * c.degtour / 100);
-                degats += ` ${talentAff(gModD)}D3`;
-            }
+            const gModA = c.atttour ? Math.floor(c.att * c.atttour / 100) : 0;
+            add('Attaque', talentJet(c.att, c.attbm, gModA, 3.5 * (c.att + gModA) + c.attbm));
+            const gModD = c.degtour ? Math.floor(Math.floor(c.deg / 2) * c.degtour / 100) : 0;
             const d1 = Math.floor(c.deg / 2) + gModD;
             const d2 = Math.floor(c.deg / 2) + Math.floor(c.deg / 4) + gModD;
-            degats += ` ${talentAff(c.degbm)} => ${2 * d1 + c.degbm}/${2 * d2 + c.degbm}`
-                + ` (${talentResiste(d1, c.degbm)}/${talentResiste(d2, c.degbm)})`;
-            add('Attaque', attaque);
-            add('Dégâts', degats);
+            add('Dégâts', talentJet(Math.floor(c.deg / 2), c.degbm, gModD,
+                `${2 * d1 + c.degbm}/${2 * d2 + c.degbm}`
+                + ` (${talentResiste(d1, c.degbm)}/${talentResiste(d2, c.degbm)})`, 3));
             const venin = (type, effet, duree) => {
                 const reduite = Math.max(Math.floor(duree / 2), 1);
-                add(`Venin ${type}`, `${effet} D3 pendant ${duree} tour${duree > 1 ? 's' : ''} => `
+                add(`Venin ${type}`, `${effet} D3 pendant ${duree} tour${duree > 1 ? 's' : ''} → `
                     + `${2 * effet} x ${duree} = ${2 * effet * duree} (${2 * effet} x ${reduite} = ${2 * effet * reduite})`);
             };
             let effet = 1 + Math.floor((Math.floor(c.pvbase / 10) + c.reg) / 3);
@@ -2665,25 +2652,14 @@ function profilTalentRows(code, info, c) {
                 + 'Comme les pièges ou les trous par exemple...');
             break;
         case 'Projo': {
-            let pModA = 0;
-            let attaque = `${c.vue} D6`;
-            if (c.atttour) {
-                pModA = Math.floor(c.vue * c.atttour / 100);
-                attaque += ` ${talentAff(pModA)}D6`;
-            }
-            attaque += ` ${talentAff(c.attbm)} => ${Math.round(3.5 * (c.vue + pModA)) + c.attbm}`;
-            let pModD = 0;
-            let degats = `${Math.floor(c.vue / 2)} D3`;
-            if (c.degtour) {
-                pModD = Math.floor(Math.floor(c.vue / 2) * c.degtour / 100);
-                degats += ` ${talentAff(pModD)}D3`;
-            }
+            const pModA = c.atttour ? Math.floor(c.vue * c.atttour / 100) : 0;
+            add('Attaque', talentJet(c.vue, c.attbm, pModA, 3.5 * (c.vue + pModA) + c.attbm));
+            const pModD = c.degtour ? Math.floor(Math.floor(c.vue / 2) * c.degtour / 100) : 0;
             const d1 = Math.floor(c.vue / 2) + pModD;
             const d2 = Math.floor(1.5 * Math.floor(c.vue / 2)) + pModD;
-            degats += ` ${talentAff(c.degbm)} => ${2 * d1 + c.degbm}/${2 * d2 + c.degbm}`
-                + ` (${talentResiste(d1, c.degbm)}/${talentResiste(d2, c.degbm)}) (+ 1D3 par bonus de portée)`;
-            add('Attaque', attaque);
-            add('Dégâts', degats);
+            add('Dégâts', talentJet(Math.floor(c.vue / 2), c.degbm, pModD,
+                `${2 * d1 + c.degbm}/${2 * d2 + c.degbm}`
+                + ` (${talentResiste(d1, c.degbm)}/${talentResiste(d2, c.degbm)}) (+ 1D3 par bonus de portée)`, 3));
             add('Portée', talentCases(talentPortee(c.vuetotale)));
             break;
         }
@@ -2692,15 +2668,9 @@ function profilTalentRows(code, info, c) {
             add('Si le jet de résistance est réussi', 'La victime ne bouge pas mais perd 1D6 d\'Esquive.');
             break;
         case 'Rafale': {
-            let rModD = 0;
-            let degats = `${c.deg} D3`;
-            if (c.degtour) {
-                rModD = Math.floor(c.deg * c.degtour / 100);
-                degats += ` ${talentAff(rModD)}D3`;
-            }
-            degats += ` ${talentAff(c.degbm)} => ${2 * (c.deg + rModD) + c.degbm}`
-                + ` (${talentResiste(c.deg + rModD, c.degbm)})`;
-            add('Dégâts', degats);
+            const rModD = c.degtour ? Math.floor(c.deg * c.degtour / 100) : 0;
+            add('Dégâts', talentJet(c.deg, c.degbm, rModD,
+                `${2 * (c.deg + rModD) + c.degbm} (${talentResiste(c.deg + rModD, c.degbm)})`, 3));
             add('Malus', `régénération -${c.deg + rModD}`);
             break;
         }
@@ -2719,24 +2689,12 @@ function profilTalentRows(code, info, c) {
             break;
         }
         case 'Siphon': {
-            let sModA = 0;
-            let attaque = `${c.att} D6`;
-            if (c.atttour) {
-                sModA = Math.floor(c.att * c.atttour / 100);
-                attaque += ` ${talentAff(sModA)}D6`;
-            }
-            attaque += ` ${talentAff(c.attbm)} => ${Math.round(3.5 * (c.att + sModA)) + c.attbm}`;
-            let sModD = 0;
-            let degats = `${c.reg} D3`;
-            if (c.degtour) {
-                sModD = Math.floor(c.reg * c.degtour / 100);
-                degats += ` ${talentAff(sModD)}D3`;
-            }
-            degats += ` ${talentAff(c.degbm)} => ${2 * (c.reg + sModD) + c.degbm}`
-                + `/${2 * (Math.floor(1.5 * c.reg) + sModD) + c.degbm}`
-                + ` (${talentResiste(c.reg + sModD, c.degbm)}/${talentResiste(1.5 * c.reg + sModD, c.degbm)})`;
-            add('Attaque', attaque);
-            add('Dégâts', degats);
+            const sModA = c.atttour ? Math.floor(c.att * c.atttour / 100) : 0;
+            add('Attaque', talentJet(c.att, c.attbm, sModA, 3.5 * (c.att + sModA) + c.attbm));
+            const sModD = c.degtour ? Math.floor(c.reg * c.degtour / 100) : 0;
+            add('Dégâts', talentJet(c.reg, c.degbm, sModD,
+                `${2 * (c.reg + sModD) + c.degbm}/${2 * (Math.floor(1.5 * c.reg) + sModD) + c.degbm}`
+                + ` (${talentResiste(c.reg + sModD, c.degbm)}/${talentResiste(1.5 * c.reg + sModD, c.degbm)})`, 3));
             add('Nécrose', `attaque magique -${c.reg + sModD}`);
             break;
         }
@@ -2762,24 +2720,12 @@ function profilTalentRows(code, info, c) {
         }
         case 'Vampi': {
             const base = Math.floor(2 * c.deg / 3);
-            let vModA = 0;
-            let attaque = `${base} D6`;
-            if (c.atttour) {
-                vModA = Math.floor(base * c.atttour / 100);
-                attaque += ` ${talentAff(vModA)}D6`;
-            }
-            attaque += ` ${talentAff(c.attbm)} => ${Math.round(3.5 * (base + vModA)) + c.attbm}`;
-            let vModD = 0;
-            let degats = `${c.deg} D3`;
-            if (c.degtour) {
-                vModD = Math.floor(c.deg * c.degtour / 100);
-                degats += ` ${talentAff(vModD)}D3`;
-            }
-            degats += ` ${talentAff(c.degbm)} => ${2 * (c.deg + vModD) + c.degbm}`
-                + `/${2 * (Math.floor(1.5 * c.deg) + vModD) + c.degbm}`
-                + ` (${talentResiste(c.deg + vModD, c.degbm)}/${talentResiste(1.5 * c.deg + vModD, c.degbm)})`;
-            add('Attaque', attaque);
-            add('Dégâts', degats);
+            const vModA = c.atttour ? Math.floor(base * c.atttour / 100) : 0;
+            add('Attaque', talentJet(base, c.attbm, vModA, 3.5 * (base + vModA) + c.attbm));
+            const vModD = c.degtour ? Math.floor(c.deg * c.degtour / 100) : 0;
+            add('Dégâts', talentJet(c.deg, c.degbm, vModD,
+                `${2 * (c.deg + vModD) + c.degbm}/${2 * (Math.floor(1.5 * c.deg) + vModD) + c.degbm}`
+                + ` (${talentResiste(c.deg + vModD, c.degbm)}/${talentResiste(1.5 * c.deg + vModD, c.degbm)})`, 3));
             break;
         }
         case 'VA':

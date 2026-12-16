@@ -879,10 +879,10 @@ function profilRenderExp(doc) {
         const px = (profilInt(doc, '#exp #px') ?? 0)
             + (profilInt(doc, '#exp #px_perso') ?? 0)
             - 2 * niveau;
-        const reste = px >= 0 ? ` Il vous restera ${px} PX.` : '';
         profilDetailRow(ligne, '[MZ] Cibles',
-            `Niveau ${Math.ceil((2 * niveau - 10) / 3)} minimum pour gagner des PX.${reste}`,
+            `Niveau ${Math.ceil((2 * niveau - 10) / 3)} minimum pour gagner des PX.`,
             { colspan: '2' });
+        if (px >= 0) doc.querySelector('#msgentrainer')?.append(`\u00a0Il vous restera ${px} PX.`);
     }
 
     const jours = profilJoursDansHall(doc);

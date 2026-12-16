@@ -106,7 +106,7 @@ function createLogger(scope) {
                         style: { margin: '0', padding: '0 24px 6px 6px', whiteSpace: 'pre-wrap' },
                     }) : null,
                     app.ui.el('div', {
-                        text: ' × ',
+                        text: '\u00a0×\u00a0',
                         style: {
                             position: 'absolute',
                             top: '0',
