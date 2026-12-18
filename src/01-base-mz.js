@@ -648,9 +648,11 @@ function registerOption(group, featureId, key, schema) {
     const scope = schema.scope ?? 'global';
     if (!OPTION_SCOPES.includes(scope)) { reject(`portée inconnue (${schema.scope})`); return; }
     if (schema.type === 'password') {
-        // Never store a clear-text credential: a password option must say how it is hashed.
-        if (schema.hash === undefined) { reject('hachage manquant pour un mot de passe'); return; }
-        if (!OPTION_HASHES.includes(schema.hash)) { reject(`hachage inconnu (${schema.hash})`); return; }
+        // Without `hash` the value is stored as typed, for tokens read back as-is (v1 compat).
+        if (schema.hash !== undefined && !OPTION_HASHES.includes(schema.hash)) {
+            reject(`hachage inconnu (${schema.hash})`);
+            return;
+        }
     } else if (schema.hash !== undefined) {
         reject(`hachage réservé aux mots de passe (${schema.hash})`);
         return;

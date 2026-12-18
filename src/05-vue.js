@@ -139,15 +139,54 @@ function vueSnapshotSave(ctx) {
     vueSnapshotTrack(ctx);
 }
 
+/** Find or create one row so enrichers compose on the same object. */
+function vueUpsert(model, type, id, base) {
+    const key = `${type}:${id}`;
+    let row = model.get(key);
+    if (!row) {
+        row = { id, type, base: base ?? {}, enrich: {} };
+        model.set(key, row);
+    }
+    return row;
+}
+
+/** In-memory row model: MH's plain values plus one slot per enrichment source. */
+function vueRowsUpdate(model, extractedRows) {
+    for (const type of VUE_TYPES) {
+        for (const { id, ...base } of extractedRows[type] ?? []) {
+            vueUpsert(model, type, id, base).base = base;
+        }
+    }
+}
+
+// temporary: model validation handle, remove once rows render.
+function vueExpose(model) {
+    console.log([...model.values()]);
+    window.MZ_vueRows = [...model.values()];
+}
+
 /**
  * Write the snapshot once MH's tables are there, then refresh it as its AJAX
- * responses fill the remaining blocks. `ctx.state.vue` exposes the same model
+ * responses fill the remaining blocks. `ctx.state.vue` is the plain snapshot;
+ * `ctx.state.vueModel` and `ctx.state.vueReady` expose the in-memory row model
  * to the other handlers of this dispatch (CDM, tactical, SCIZ).
  */
 function vueSnapshotTrack(ctx) {
+    const model = new Map();
+    let resolveReady;
+    ctx.state.vueModel = model;
+    ctx.state.vueReady = new Promise((resolve) => { resolveReady = resolve; });
+    let readyResolved = false;
+    const markReady = () => {
+        if (readyResolved) return;
+        readyResolved = true;
+        resolveReady(model);
+    };
+
     const initial = vueExtract();
     if (!initial.present) {
         ctx.log.warn('Vue : aucun tableau MH trouvé, instantané non enregistré');
+        markReady();
         return;
     }
 
@@ -169,6 +208,8 @@ function vueSnapshotTrack(ctx) {
             rows[type] = extractedRows[type]
                 ?? (Array.isArray(previous?.[type]) ? previous[type] : []);
         }
+        vueRowsUpdate(model, rows);
+        markReady();
         const serialized = JSON.stringify(rows);
         if (serialized === lastRows) return;
         lastRows = serialized;

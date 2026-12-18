@@ -255,9 +255,10 @@ app.options.list();                             // [{ group, featureId, key, ful
   the same feature inherits it, and a contradiction warns and keeps the first group.
 - **`type`** is `bool`, `text`, `number`, `password` or `list`. **`label`** is French and required
   (the options page prints it as-is). **`default`** is optional and kept as given. **`hash`** is
-  required for `password` and forbidden otherwise: `md5`, `sha-1`, `sha-256` or `sha-512`; the
-  page stores the hex digest of the typed plaintext instead of the plaintext, so no credential is
-  ever written in clear. Hashing happens in `app.options.set`, so every writer passes plaintext and
+  optional for `password` and forbidden otherwise: `md5`, `sha-1`, `sha-256` or `sha-512`. With it
+  the page stores the hex digest of the typed plaintext instead of the plaintext; without it the
+  value is stored as typed, for credentials a feature must read back as-is (e.g. a bearer token,
+  v1-compatible). Hashing happens in `app.options.set`, so every writer passes plaintext and
   the schema owns the transform; `set` then returns a promise the caller must await. MD5 is
   implemented locally and stays byte-compatible with v1 (one byte per UTF-16 code unit, so
   non-ASCII is truncated rather than UTF-8 encoded); SHA-* goes through WebCrypto, so it needs a
@@ -280,10 +281,11 @@ app.options.list();                             // [{ group, featureId, key, ful
   stored and `(vide)` when there is none; an empty value is never written by the page nor by
   `app.options.set`, so leaving the field untouched preserves the stored value. After a successful
   save the field is cleared again. The page only guards against overwriting; `app.options.set`
-  turns the typed plaintext into the stored digest, which is why `hash` is required. Any other
-  transformation stays with the feature that declares the option.
+  turns the typed plaintext into the stored digest when `hash` is declared, and stores it as typed
+  when it is not (readable back for legacy tokens). Any other transformation stays with the feature
+  that declares the option.
 - **Registration rejects** an unknown `type`, a missing `label`, an unknown `scope`, an invalid
-  `group`, a `hash` on a non-password option, a password without `hash`, an unknown `hash` value,
+  `group`, a `hash` on a non-password option, an unknown `hash` value,
   a `list` without exactly one of `oneOf`/`anyOf`, empty or invalid choices or default, and a
   duplicate `<group>.<featureId>.<key>`, each with a French warning; the first registration wins.
 - **`app.options` is the only writer.** A feature that calls `storage.set` on an option key
@@ -561,6 +563,67 @@ app.register({
   handler in the right phase, not a modification of the owner's source.
 - A feature with real instance state (view rows, missions) may still use classes internally.
   `MZ_cLigneVue` is the model to follow; the contract above is only the entry point.
+
+### View rows: one snapshot, named slots, pure render
+
+The view does not add a column per data source. A row is the MH row, and enrichment happens inside
+the cell it belongs to (name, guild), the way v1 already appends equipment and camouflage icons.
+This removes the v1 defect where the first IT response inserts a PV/PA column and every later
+response depends on arrival order.
+
+The row model lives in memory for the page load. The serializable projection described above for
+`v2.<troll>.vue` carries plain fields only; `original` and `enrich` nodes never leave the page.
+
+Each row keeps only three things:
+
+```js
+row = {
+  id,                              // stable identity, from MH
+  base: { nom, guilde, x, y, n },  // MH values, authoritative
+  original: {                      // cell snapshots, taken at row creation
+    nom: eltTdNom.cloneNode(true),
+    guilde: eltTdGuilde.cloneNode(true),
+  },
+  enrich: { caracs: null, camo: null, pv: null, pa: null, cdm: null, bestiaire: null },  // one slot per source field
+};
+```
+
+- **`original` is cloned once, before anyone writes**, like v1's `saveHTMLNom` (Gowap/Gnu
+  grouping) and `SCIZ.t.name` (the SCIZ switch) — but per cell, not one string per feature. Clone
+  rather than `innerHTML`: no re-parsing, and the inline `href="javascript:PVT(id)"` survives.
+- **`enrich` has one slot per source field**, so two enrichers never write the same string. IT
+  writes `pv`, `pa`, `camo`; SCIZ writes `caracs` and `bestiaire`; CDM writes `cdm`. One writer
+  per field, so there is no precedence table and no timestamps.
+- **`base` wins over every enricher.** An enricher fills an empty guild or name; it never
+  overwrites a value MH already provided.
+
+Render is a pure function of `original` + `enrich` and never reads the DOM:
+
+```js
+function renderName(row) {
+  row.eltTdNom.replaceChildren(row.original.nom.cloneNode(true));
+  for (const node of Object.values(row.enrich)) if (node) row.eltTdNom.append(node);
+}
+```
+
+- **Patch, not redraw.** Each response calls `renderName` on the rows it touched. The table is
+  never rebuilt; late data is one cell write.
+- **Idempotent and order-independent.** Calling it twice yields the same cell, so two sources
+  arriving in any order compose instead of stacking.
+- **The switch is a slot clear.** "Show original" is `row.enrich.caracs = null; renderName(row)` —
+  v1's `SCIZ_SHOW_TROLLS` without a stored flag or a separate restore branch.
+- **No barrier.** Enrichers own their request cadence and write when they land. There is no
+  `SCIZ_done` / `tryCallMZCallbacks` counter and nothing waits for both sources.
+
+A row only one source knows (hors-vue trolls from IT, missing trolls from SCIZ) goes through the
+view's `upsert(id, base)`: the second source enriches the existing row instead of appending a
+duplicate. Insert at the sorted position so the visible order does not depend on which server
+answers first.
+
+Limits worth knowing: the name cell grows (PV/PA bars, caracs, icons) and may squeeze its
+neighbours; `cloneNode` drops `addEventListener` listeners (today the name cell only uses inline
+`href`); if MH re-renders a cell that was snapshotted, `original` goes stale and must be re-taken
+from MH's fresh markup.
 
 ### UI: one builder, view differences explicit
 
