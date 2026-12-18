@@ -123,7 +123,7 @@ async function scizPortals(model, jwt) {
 
 app.register({
     id: 'sciz',
-    group: 'sciz',
+    group: 'SCIZ',
     handlers: [{
         id: 'sciz/vue',
         match: (page) => page.is('MH_Play/Play_vue'),

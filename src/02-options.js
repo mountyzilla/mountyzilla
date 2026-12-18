@@ -55,9 +55,11 @@ function createOptionControl(entry, value) {
         const choices = multiple ? entry.schema.anyOf : entry.schema.oneOf;
         const selected = multiple ? (Array.isArray(value) ? value : []) : [value];
         const options = choices.map((choice, index) => {
-            const option = app.ui.el('option', { text: String(choice), attr: { value: String(index) } });
-            option.selected = selected.some((item) => item === choice);
-            return option;
+            const selectedAttr = selected.some((item) => item === choice) ? { selected: '' } : {};
+            return app.ui.el('option', {
+                text: String(choice),
+                attr: { value: String(index), ...selectedAttr },
+            });
         });
         const select = app.ui.el('select', {
             class: 'form-control',
@@ -95,6 +97,8 @@ function createOptionRow(entry, value, onDirty) {
     control.node.addEventListener('input', () => onDirty(entry, control));
     control.node.addEventListener('change', () => onDirty(entry, control));
 
+    // Checkboxes keep the box first; every other control follows its label.
+    const children = entry.schema.type === 'bool' ? [control.node, label] : [label, control.node];
     const row = app.ui.el('div', {
         style: {
             display: 'flex',
@@ -103,7 +107,7 @@ function createOptionRow(entry, value, onDirty) {
             padding: '4px 6px',
             minWidth: 0,
         },
-    }, [control.node, label]);
+    }, children);
 
     return { row, control };
 }
@@ -223,6 +227,10 @@ function renderOptionsPage() {
         style: { position: 'relative' },
         attr: { id: 'opts' },
     }, [
+        // Native dropdowns ignore inline styles on <option>; the rule has to be a stylesheet.
+        app.ui.el('style', {
+            text: '#opts select option:checked, #opts select option[selected] { background-color: var(--color-link); color: var(--color-link-hover); }',
+        }),
         app.ui.el('input', { class: 'toggle', attr: { id: 'mz_inner_opts', type: 'checkbox', checked: '' } }),
         app.ui.el('label', {
             class: 'lbl-toggle mh_tdtitre',
