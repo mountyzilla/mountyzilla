@@ -574,12 +574,13 @@ response depends on arrival order.
 The row model lives in memory for the page load. The serializable projection described above for
 `v2.<troll>.vue` carries plain fields only; `original` and `enrich` nodes never leave the page.
 
-Each row keeps only three things:
+Each row keeps only four things:
 
 ```js
 row = {
   id,                              // stable identity, from MH
   base: { nom, guilde, x, y, n },  // MH values, authoritative
+  tr,                              // MH row node, page-load only, never serialized
   original: {                      // cell snapshots, taken at row creation
     nom: eltTdNom.cloneNode(true),
     guilde: eltTdGuilde.cloneNode(true),
@@ -588,6 +589,8 @@ row = {
 };
 ```
 
+- **`tr` is the live MH row**, kept for rendering and dropped from `v2.<troll>.vue`. It is replaced on
+  every extraction, so a MH re-render does not leave a detached node behind.
 - **`original` is cloned once, before anyone writes**, like v1's `saveHTMLNom` (Gowap/Gnu
   grouping) and `SCIZ.t.name` (the SCIZ switch) — but per cell, not one string per feature. Clone
   rather than `innerHTML`: no re-parsing, and the inline `href="javascript:PVT(id)"` survives.
@@ -619,6 +622,22 @@ A row only one source knows (hors-vue trolls from IT, missing trolls from SCIZ) 
 view's `upsert(id, base)`: the second source enriches the existing row instead of appending a
 duplicate. Insert at the sorted position so the visible order does not depend on which server
 answers first.
+
+Monsters are the one column addition: `vueRenderMonsters` inserts a `Niv.` cell before Ref,
+copies the Ref cell class and row background so diplomacy colours survive, and fills it from
+`enrich.cdm`. The text is coloured by CDM `Mode` (blue/purple/orange) and stays empty until CDM
+answers. Gowaps/Flous are skipped like v1's `nivMZ_no` and duplicate ids are requested once.
+
+Clicking or tapping the level cell opens one fixed bottom-right popup built from `enrich.cdm`;
+the ×, the header `h3`, or the same cell closes it (no timeout). The table drops v1's `CdM` row;
+the `Mode` sentence (`fondé sur …`) sits under it in `x-small` italic. The level row shows the
+estimated PX kill gain (from `v2.<troll>.profil.niveau`, or `? (visitez le profil privé)` without
+a profile), the wound row shows the remaining PV range and CdM timestamp so regeneration can be
+estimated (v1 `mkBlessureTexte`), and `Armure totale` is only shown when neither `armP` nor
+`armM` is available. On `View/MonsterView`, `cdm/monster-view` inserts the same table/footnote
+into a collapsed block before the `h3` (outer `1px solid var(--color-dark)` border and `5px auto`
+margin, header click toggles). It reuses the `cdm` cache when the monster is present; a cache
+miss is fetched but not written back (`shortcut:`).
 
 Limits worth knowing: the name cell grows (PV/PA bars, caracs, icons) and may squeeze its
 neighbours; `cloneNode` drops `addEventListener` listeners (today the name cell only uses inline

@@ -2897,29 +2897,34 @@ function vueRow(type, tr, columns, mhEntry) {
 /** Plain rows of one MH table; `ready` is false while MH's AJAX has not filled it yet. */
 function vueExtractBlock(type) {
     const table = document.getElementById(`VUE_${type}`);
-    if (!table) return { present: false, ready: true, rows: [] };
+    if (!table) return { present: false, ready: true, rows: [], nodes: new Map() };
     const tbody = table.tBodies?.[0];
-    if (!tbody) return { present: true, ready: false, rows: [] };
+    if (!tbody) return { present: true, ready: false, rows: [], nodes: new Map() };
     const mhJson = vueMhJson(type);
     const ready = tbody.rows.length > 0 || Array.isArray(mhJson);
-    if (!ready) return { present: true, ready: false, rows: [] };
+    if (!ready) return { present: true, ready: false, rows: [], nodes: new Map() };
 
     const columns = vueColumns(table);
-    if (!columns) return { present: true, ready: false, rows: [] };
+    if (!columns) return { present: true, ready: false, rows: [], nodes: new Map() };
     const rows = [];
+    const nodes = new Map();
     let index = 0;
     for (const tr of tbody.rows) {
         if (tr.cells.length < 5) continue; // empty-result or footable detail rows
         const row = vueRow(type, tr, columns, Array.isArray(mhJson) ? mhJson[index] : undefined);
         index++;
-        if (row) rows.push(row);
+        if (row) {
+            rows.push(row);
+            nodes.set(`${type}:${row.id}`, tr);
+        }
     }
-    return { present: true, ready: true, rows };
+    return { present: true, ready: true, rows, nodes };
 }
 
 /** Extract every present block; absent blocks are left out so they can be merged. */
 function vueExtract() {
     const rows = {};
+    const nodes = new Map();
     let present = false;
     let ready = true;
     for (const type of VUE_TYPES) {
@@ -2927,10 +2932,11 @@ function vueExtract() {
         if (block.present) {
             present = true;
             rows[type] = block.rows;
+            for (const [key, tr] of block.nodes) nodes.set(key, tr);
         }
         if (!block.ready) ready = false;
     }
-    return { present, ready, rows };
+    return { present, ready, rows, nodes };
 }
 
 function vueSnapshotSave(ctx) {
@@ -2953,11 +2959,304 @@ function vueUpsert(model, type, id, base) {
 }
 
 /** In-memory row model: MH's plain values plus one slot per enrichment source. */
-function vueRowsUpdate(model, extractedRows) {
+function vueRowsUpdate(model, extractedRows, nodes) {
     for (const type of VUE_TYPES) {
         for (const { id, ...base } of extractedRows[type] ?? []) {
-            vueUpsert(model, type, id, base).base = base;
+            const key = `${type}:${id}`;
+            const row = vueUpsert(model, type, id, base);
+            row.base = base;
+            const tr = nodes?.get(key);
+            if (tr) row.tr = tr;
         }
+    }
+}
+
+const VUE_CDM_COLORS = { cdm: 'blue', stat: 'purple', statV1: 'orange' };
+const VUE_CDM_POPUP_ID = 'mz-vue-cdm';
+
+/** Same display as v1's mkMinMaxHTML, without the HTML span. */
+function vueMinMax(value) {
+    if (!value) return '';
+    if (value.min === undefined) return value.max === undefined ? '' : `\u2A7D${value.max}`;
+    if (value.max === undefined) return `\u2A7E${value.min}`;
+    if (value.min === value.max) return String(value.min);
+    return `${value.min}-${value.max}`;
+}
+
+function vueHeaderLabel(cell) {
+    return vueCellText(cell).toLowerCase().replace(/\s+/g, ' ').replace(/\.$/, '');
+}
+
+/** Insert "Niv." before Ref once; MH may re-render the header, so this is idempotent. */
+function vueEnsureMonsterLevelHeader(table) {
+    const head = table.tHead?.rows?.[0];
+    if (!head || head.querySelector('th.mz-vue-niv')) return;
+    const cells = [...head.cells];
+    const ref = cells.findIndex((cell) => ['réf', 'ref'].includes(vueHeaderLabel(cell)));
+    if (ref === -1) return;
+    const th = app.ui.el('th', {
+        class: 'mz-vue-niv',
+        text: 'Niv.',
+        style: { display: 'table-cell', width: '15px', fontWeight: 'normal' },
+    });
+    if (cells[ref].className) th.className += ` ${cells[ref].className}`;
+    head.insertBefore(th, cells[ref]);
+}
+
+/** Ref cell index for this row, allowing for a row that has not received the level cell yet. */
+function vueMonsterRefCellIndex(table, tr) {
+    const head = table.tHead?.rows?.[0];
+    if (!head) return undefined;
+    const headCells = [...head.cells];
+    const ref = headCells.findIndex((cell) => ['réf', 'ref'].includes(vueHeaderLabel(cell)));
+    if (ref === -1) return undefined;
+    const level = headCells.findIndex((cell) => cell.classList.contains('mz-vue-niv'));
+    if (level === -1 || tr.querySelector('td.mz-vue-niv')) return ref;
+    return level < ref ? ref - 1 : ref;
+}
+
+/** One level cell per monster row, inserted before Ref and coloured like its row. */
+function vueMonsterLevelCell(row) {
+    const tr = row.tr;
+    if (!tr?.isConnected) return undefined;
+    const table = tr.closest('table');
+    if (!table) return undefined;
+    const existing = tr.querySelector('td.mz-vue-niv');
+    if (existing) return existing;
+    vueEnsureMonsterLevelHeader(table);
+    const refIndex = vueMonsterRefCellIndex(table, tr);
+    if (refIndex === undefined) return undefined;
+    const ref = tr.cells[refIndex];
+    if (!ref) return undefined;
+    const td = app.ui.el('td', { class: 'mz-vue-niv', style: { display: 'table-cell', width: '20px' } });
+    if (ref.className) td.className += ` ${ref.className}`;
+    const background = tr.style.backgroundColor || ref.style.backgroundColor;
+    if (background) td.style.backgroundColor = background;
+    ref.parentNode.insertBefore(td, ref);
+    return td;
+}
+
+function vueCdmRow(label, value) {
+    if (value === undefined || value === null || value === '') return null;
+    const mobile = !app.ui.isDesktop;
+    return app.ui.el('tr', { class: 'mh_tdpage' }, [
+        app.ui.el('td', {
+            class: 'mh_tdtitre',
+            text: label,
+            style: {
+                padding: '5px',
+                ...(mobile ? { backgroundColor: '#f1f1f1' } : {}),
+            },
+        }),
+        app.ui.el('td', {
+            class: 'mh_tdpage',
+            text: String(value),
+            style: { overflowWrap: 'anywhere', padding: '5px' },
+        }),
+    ]);
+}
+
+function vueMinMaxPresent(value) {
+    return !!value && (value.min !== undefined || value.max !== undefined);
+}
+
+function vueCdmMinMax(label, value, unit) {
+    if (!value || (value.min === undefined && value.max === undefined)) return null;
+    const text = vueMinMax(value);
+    return vueCdmRow(label, unit ? `${text} ${unit}` : text);
+}
+
+/** PX gained by killing a monster of this level, from the stored troll level. */
+function vueKillPx(level, trollNiveau) {
+    if (level === undefined || trollNiveau === undefined) return undefined;
+    return Math.max(0, 10 + 3 * level - 2 * trollNiveau);
+}
+
+/** v1 `MZ_getPVsRestants`: remaining PV range from max PV and the wound percentage. */
+function vuePvsRestants(pv, bless) {
+    if (bless == 95) return { min: 1, max: Math.floor(pv.max / 20) };
+    if (bless == 5) return { min: Math.floor(pv.min * 19 / 20), max: pv.max };
+    return {
+        min: Math.ceil(pv.min * (95 - bless) / 100),
+        max: Math.floor(pv.max * (105 - bless) / 100),
+    };
+}
+
+/** v1 `MZ_tab_carac_mkBlessureTexte`: wound, remaining PV, and the time of the CdM. */
+function vueBlessureText(cdm) {
+    if (cdm.bless === undefined || cdm.bless === null) return undefined;
+    let text = `${cdm.bless}%`;
+    if (cdm.bless > 0 && cdm.pv?.min && cdm.pv?.max) {
+        const rest = vuePvsRestants(cdm.pv, cdm.bless);
+        text += ` (${rest.min}-${rest.max})`;
+    }
+    if (cdm.timegmt) text += ` le ${new Date(cdm.timegmt * 1000).toLocaleString('fr-FR')}`;
+    return text;
+}
+
+/** Level cell plus estimated PX kill gain when the profile level is known. */
+function vueNiveauText(cdm) {
+    const level = vueMinMax(cdm.niv);
+    if (!level) return undefined;
+    let trollNiveau;
+    try { trollNiveau = app.storage.troll.get('profil')?.niveau; } catch { /* troll unknown */ }
+    if (trollNiveau === undefined) return `${level} → ? (visitez le profil privé)`;
+    const px = {
+        min: vueKillPx(cdm.niv?.min, trollNiveau),
+        max: vueKillPx(cdm.niv?.max, trollNiveau),
+    };
+    const gain = vueMinMax(px);
+    return gain ? `${level} → ${gain} PX` : level;
+}
+
+/** v1 `MZ_carac_build_nb_cmd_msg`, shown under the popup table. */
+function vueCdmModeText(cdm) {
+    if (!cdm?.Mode) return undefined;
+    switch (cdm.Mode) {
+        case 'cdm':
+            return `fondé sur ${Number(cdm.nCdM)} CdM${cdm.nCdM > 1 ? 's' : ''} de ce monstre à cet âge`;
+        case 'stat':
+            return `fondé sur les statistiques de ${Number(cdm.nCdM)} CdM${cdm.nCdM > 1 ? 's' : ''} de ce monstre (même type, âge, template)`;
+        case 'statV1':
+            return 'fondé sur les statistiques anciennes (MZ V1)';
+        case 'nom':
+            return 'fondé sur le nom du monstre, pas de CdM';
+        default:
+            return `Mode ${cdm.Mode}`;
+    }
+}
+
+function vueMonsterPopupBody(cdm) {
+    const rows = [
+        vueCdmRow('Niveau', vueNiveauText(cdm)),
+        vueCdmRow('Famille', cdm.fam),
+        vueCdmRow('Blessure', vueBlessureText(cdm)),
+        vueCdmMinMax('Points de Vie', cdm.pv, 'PV'),
+        vueCdmMinMax('Attaque', cdm.att, 'D6'),
+        vueCdmMinMax('Esquive', cdm.esq, 'D6'),
+        vueCdmMinMax('Dégâts', cdm.deg, 'D3'),
+        vueCdmMinMax('Régénération', cdm.reg, 'D3'),
+        vueCdmMinMax('Armure physique', cdm.armP),
+        vueCdmMinMax('Armure magique', cdm.armM),
+        vueMinMaxPresent(cdm.armP) || vueMinMaxPresent(cdm.armM) ? null : vueCdmMinMax('Armure totale', cdm.arm),
+        vueCdmMinMax('Vue', cdm.vue, 'Case(s)'),
+        vueCdmMinMax('MM', cdm.MM),
+        vueCdmMinMax('RM', cdm.RM),
+        vueCdmMinMax('Durée du tour', cdm.duree, 'heures'),
+        vueCdmRow('Pouvoir', cdm.pouv),
+    ].filter(Boolean);
+    if (rows.length === 0) return [app.ui.el('div', { text: 'Aucune donnée de CdM.', style: { padding: '6px' } })];
+    const nodes = [
+        app.ui.el('table', { style: { width: '100%', borderCollapse: 'collapse', fontSize: 'smaller', lineHeight: '0.8' } }, rows),
+    ];
+    const modeText = vueCdmModeText(cdm);
+    if (modeText) {
+        nodes.push(app.ui.el('div', {
+            text: modeText,
+            style: { padding: '2px 5px', fontSize: 'x-small', fontStyle: 'italic' },
+        }));
+    }
+    return nodes;
+}
+
+/** One popup, bottom-right, closed by its × or by clicking the same level cell again. */
+function vueToggleMonsterPopup(row) {
+    const key = `${row.type}:${row.id}`;
+    const existing = document.getElementById(VUE_CDM_POPUP_ID);
+    if (existing?.dataset.row === key) {
+        existing.remove();
+        return;
+    }
+    const cdm = row.enrich.cdm;
+    if (!cdm) return;
+
+    const box = existing ?? app.ui.el('div', {
+        class: 'mh_tdpage',
+        attr: { id: VUE_CDM_POPUP_ID },
+        style: {
+            position: 'fixed',
+            right: '10px',
+            bottom: `${10 + app.ui.pick({ desktop: 0, mobile: 45 })}px`,
+            maxWidth: `min(${app.ui.pick({ desktop: '30vw', mobile: '80vw' })}, calc(100vw - 20px))`,
+            maxHeight: '70vh',
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+            borderRadius: '10px',
+            backgroundColor: 'rgb(229, 222, 203)',
+            boxShadow: '0 2px 8px rgba(0, 0, 0, .35)',
+            fontSize: 'medium',
+            zIndex: 20,
+        },
+    });
+    if (!existing) document.body.append(box);
+    box.dataset.row = key;
+
+    const mobile = !app.ui.isDesktop;
+    const close = app.ui.el('div', {
+        text: '\u00a0×\u00a0',
+        style: { cursor: 'pointer', fontWeight: 'bold' },
+        on: { click: () => box.remove() },
+    });
+    const header = app.ui.el('div', {
+        class: 'mh_tdtitre',
+        style: {
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '6px',
+            padding: mobile ? '.7rem' : '5px 6px',
+            ...(mobile ? {
+                background: 'var(--color-22) linear-gradient(var(--color-22), var(--color-42))',
+                border: '1px solid var(--color-32)',
+                margin: '0',
+                fontSize: '1.1rem',
+                fontWeight: 'bold',
+                transition: 'all 0.25s ease-out',
+            } : {}),
+        },
+    }, [
+        app.ui.el('h3', {
+            text: `CdM de ${row.base.nom} (N° ${row.id})`,
+            style: { margin: '0', fontSize: '1em', cursor: 'pointer' },
+            on: { click: () => box.remove() },
+        }),
+        close,
+    ]);
+    const body = app.ui.el('div', {
+        style: { minHeight: '0', overflowY: 'auto' },
+    }, vueMonsterPopupBody(cdm));
+    box.replaceChildren(header, body);
+}
+
+function vueRenderMonsterLevel(row) {
+    const td = vueMonsterLevelCell(row);
+    if (!td) return;
+    const cdm = row.enrich.cdm;
+    td.textContent = '';
+    td.title = '';
+    td.style.color = '';
+    td.style.cursor = '';
+    td.onclick = null;
+    if (!cdm) return;
+
+    const niv = cdm.niv;
+    if (niv?.max === -1 && cdm.Mode !== 'cdm') {
+        td.textContent = 'Var.';
+        td.title = "Ce monstre est variable : pas d'information sans CdM.";
+        return;
+    }
+    td.textContent = vueMinMax(niv) || '?';
+    if (niv && niv.min !== undefined && niv.max !== undefined && niv.min > niv.max) td.style.color = 'red';
+    else if (VUE_CDM_COLORS[cdm.Mode]) td.style.color = VUE_CDM_COLORS[cdm.Mode];
+    td.style.cursor = 'pointer';
+    td.title = 'Cliquer pour afficher les CdM';
+    td.onclick = () => vueToggleMonsterPopup(row);
+}
+
+function vueRenderMonsters(model) {
+    for (const row of model.values()) {
+        if (row.type === 'monstres') vueRenderMonsterLevel(row);
     }
 }
 
@@ -2998,7 +3297,7 @@ function vueSnapshotTrack(ctx) {
     let checkTimer;
     let timeout;
 
-    const write = (extractedRows) => {
+    const write = (extractedRows, nodes) => {
         // Extended views (Play_vue2.php?monstres, ...) only show one block: merge it
         // into the previous snapshot instead of wiping the other types.
         let previous;
@@ -3010,7 +3309,8 @@ function vueSnapshotTrack(ctx) {
             rows[type] = extractedRows[type]
                 ?? (Array.isArray(previous?.[type]) ? previous[type] : []);
         }
-        vueRowsUpdate(model, rows);
+        vueRowsUpdate(model, rows, nodes);
+        vueRenderMonsters(model);
         markReady();
         const serialized = JSON.stringify(rows);
         if (serialized === lastRows) return;
@@ -3040,12 +3340,12 @@ function vueSnapshotTrack(ctx) {
         if (stopped) return;
         const result = vueExtract();
         if (!result.ready && !force) return;
-        write(result.rows);
+        write(result.rows, result.nodes);
         stop();
     };
 
     if (initial.ready) {
-        write(initial.rows);
+        write(initial.rows, initial.nodes);
         return;
     }
 
@@ -3076,8 +3376,8 @@ app.register({
     }],
 });
 /** *****************************************************************************
- *  CdM: fetch monster caracs for the view rows and fill their `caracs` slot.
- *  No rendering yet: the model is only logged for validation.
+ *  CdM: fetch monster caracs for the view rows and fill their `cdm` slot,
+ *  and insert the collapsible CdM block on MonsterView.
  *******************************************************************************/
 
 const CDM_URL = 'https://mz.mh.raistlin.fr/mz/getCaracMonstre.php';
@@ -3096,6 +3396,98 @@ function cdmMerge(newData, cacheData) {
     return [[...byId.values(), ...metadata], [...byId.keys()]];
 }
 
+/** Gowaps and hidden monsters have no CdM entry, like v1's `nivMZ_no`. */
+const CDM_SKIPPED = /^[^\[]*(Gowap|Flou)/i;
+
+/** Monster name and id from MonsterView's title, with v1's dead-monster fallback. */
+function cdmMonsterTitle() {
+    const node = document.evaluate(
+        "//div[@class='view']//thead//h2", document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null,
+    ).singleNodeValue;
+    let texte = node?.firstChild?.nodeValue ?? '';
+    if (texte !== '' && !texte.includes('existe pas')) return texte;
+    for (const event of document.getElementsByClassName('mh_tdpage MORT')) {
+        const monstreMort = event.getElementsByClassName('monstre');
+        if (monstreMort.length === 0) continue;
+        const eltNom = monstreMort[0];
+        texte = eltNom.textContent;
+        let current = eltNom;
+        while ((current = current.parentNode)) {
+            const sibling = current.nextSibling;
+            if (!sibling || sibling.nodeType !== Node.TEXT_NODE) continue;
+            texte = `${texte} ${sibling.textContent.replace(/[ .]/g, '')}`;
+            break;
+        }
+    }
+    return texte;
+}
+
+/** v1 `traiteMonstre`: insert the CdM block (collapsed) before the MonsterView h3. */
+async function cdmMonsterView(ctx) {
+    let texte;
+    try {
+        texte = cdmMonsterTitle();
+    } catch (exc) {
+        ctx.log.warn('Impossible de lire le nom du monstre', exc);
+        return;
+    }
+    if (!texte) {
+        ctx.log.warn('Impossible de trouver le nom du monstre');
+        return;
+    }
+    let nom = texte.slice(0, texte.indexOf('(') - 1);
+    if (nom.includes(']')) nom = nom.slice(0, nom.indexOf(']') + 1);
+    const match = texte.match(/[^\]]\].*\((\d+)\)/) || texte.match(/\((\d+)\)/);
+    if (!match) {
+        ctx.log.warn(`Impossible de trouver l'id du monstre dans le nom ${texte}`);
+        return;
+    }
+    const id = Number(match[1]);
+
+    let fiche = (app.cache.get('cdm') ?? [])
+        .find((entry) => 'id' in entry && Number(entry.id) === id);
+    if (!fiche) {
+        // shortcut: a cache miss is not written back to the CdM cache; add it if MonsterView becomes common.
+        const data = await app.http.postJson(CDM_URL, {
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: `l=${JSON.stringify([{ index: 0, id, nom }])}`,
+        });
+        fiche = (Array.isArray(data) ? data : [])
+            .find((entry) => 'id' in entry && Number(entry.id) === id);
+    }
+    if (!fiche) {
+        ctx.log.info('CdM : aucune fiche pour ce monstre');
+        return;
+    }
+
+    const nodeInsert = document.evaluate(
+        "//div[@class='view']//h3", document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null,
+    ).singleNodeValue;
+    if (!nodeInsert?.parentNode) {
+        ctx.log.warn("CdM : point d'insertion introuvable");
+        return;
+    }
+    const body = app.ui.el('div', { style: { display: 'none' } }, vueMonsterPopupBody(fiche));
+    const block = app.ui.el('div', {
+        attr: { id: 'mz-cdm-monster' },
+        class: 'mh_tdpage',
+        style: { width: '350px', maxWidth: '100%', margin: '5px auto', border: '1px solid var(--color-dark)' },
+    }, [
+        app.ui.el('div', {
+            class: 'mh_tdtitre',
+            text: `CdM de ${nom} (N° ${id})`,
+            style: { cursor: 'pointer', padding: '5px' },
+            on: {
+                click: () => {
+                    body.style.display = body.style.display === 'none' ? '' : 'none';
+                },
+            },
+        }),
+        body,
+    ]);
+    nodeInsert.parentNode.insertBefore(block, nodeInsert);
+}
+
 app.register({
     id: 'cdm',
     group: 'vue',
@@ -3107,13 +3499,20 @@ app.register({
         async run(ctx) {
             if (!ctx.state.vueReady) return;
             const model = await ctx.state.vueReady;
-            const monsters = [...model.values()].filter((row) => row.type === 'monstres');
+            const monsters = [...model.values()]
+                .filter((row) => row.type === 'monstres' && !CDM_SKIPPED.test(row.base.nom ?? ''));
             if (monsters.length === 0) {
-                ctx.log.info('CdM : aucun monstre dans la vue');
+                ctx.log.info('CdM : aucun monstre demandable dans la vue');
                 return;
             }
 
-            const request = monsters.map((row, index) => ({ index, id: row.id, nom: row.base.nom }));
+            const seen = new Set();
+            const request = [];
+            for (const [index, row] of monsters.entries()) {
+                if (seen.has(row.id)) continue; // duplicates (Nvoitdouble)
+                seen.add(row.id);
+                request.push({ index, id: row.id, nom: row.base.nom });
+            }
             const data = await app.http.postJson(CDM_URL, {
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: `l=${JSON.stringify(request)}`,
@@ -3128,8 +3527,15 @@ app.register({
                 if (row.enrich.cdm !== null) found++;
             }
             ctx.log.info(`CdM : ${found}/${monsters.length} fiche(s) associée(s)`);
+            vueRenderMonsters(model);
             vueExpose(model);
         },
+    }, {
+        id: 'cdm/monster-view',
+        match: (page) => page.is('View/MonsterView'),
+        phase: PHASE.fetch,
+        order: 1,
+        run: cdmMonsterView,
     }],
 });
 /** *****************************************************************************
