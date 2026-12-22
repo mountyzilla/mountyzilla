@@ -3036,7 +3036,25 @@ function vueMonsterLevelCell(row) {
     return td;
 }
 
-function vueCdmRow(label, value) {
+function vueLineBreakNodes(text) {
+    return String(text).split('\n').flatMap((line, index) => (index > 0 ? [app.ui.el('br'), line] : [line]));
+}
+
+/** Each power line: description before "- Affecte" is italic, targets stay normal. */
+function vuePouvoirNodes(text) {
+    return String(text).split('\n').flatMap((line, index) => {
+        const nodes = index > 0 ? [app.ui.el('br')] : [];
+        const marker = line.search(/-\s*Affecte/i);
+        if (marker <= 0) return [...nodes, line];
+        nodes.push(
+            app.ui.el('span', { style: { fontStyle: 'italic' } }, line.slice(0, marker)),
+            line.slice(marker),
+        );
+        return nodes;
+    });
+}
+
+function vueCdmRow(label, value, formatValue = vueLineBreakNodes) {
     if (value === undefined || value === null || value === '') return null;
     const mobile = !app.ui.isDesktop;
     return app.ui.el('tr', { class: 'mh_tdpage' }, [
@@ -3050,9 +3068,8 @@ function vueCdmRow(label, value) {
         }),
         app.ui.el('td', {
             class: 'mh_tdpage',
-            text: String(value),
             style: { overflowWrap: 'anywhere', padding: '5px' },
-        }),
+        }, formatValue(String(value))),
     ]);
 }
 
@@ -3143,7 +3160,7 @@ function vueMonsterPopupBody(cdm) {
         vueCdmMinMax('MM', cdm.MM),
         vueCdmMinMax('RM', cdm.RM),
         vueCdmMinMax('Durée du tour', cdm.duree, 'heures'),
-        vueCdmRow('Pouvoir', cdm.pouv),
+        vueCdmRow('Pouvoir', cdm.pouv, vuePouvoirNodes),
     ].filter(Boolean);
     if (rows.length === 0) return [app.ui.el('div', { text: 'Aucune donnée de CdM.', style: { padding: '6px' } })];
     const nodes = [
@@ -3377,10 +3394,11 @@ app.register({
 });
 /** *****************************************************************************
  *  CdM: fetch monster caracs for the view rows and fill their `cdm` slot,
- *  and insert the collapsible CdM block on MonsterView.
+ *  insert the collapsible CdM block on MonsterView, and send CdM messages.
  *******************************************************************************/
 
 const CDM_URL = 'https://mz.mh.raistlin.fr/mz/getCaracMonstre.php';
+const CDM_SEND_URL = 'https://mz.mh.raistlin.fr/mz/cdmdispatcherV2.php';
 
 /** Merge a CDM response into the cached one: fresh entries win, metadata goes last. */
 function cdmMerge(newData, cacheData) {
@@ -3488,9 +3506,264 @@ async function cdmMonsterView(ctx) {
     nodeInsert.parentNode.insertBefore(block, nodeInsert);
 }
 
+/** Walk a CdM message and collect v1's `tabCdM` lines plus the wound/PV rows. */
+function cdmAnalyseElement(element, result, log) {
+    for (const child of element.childNodes) {
+        let text;
+        switch (child.nodeName) {
+            case '#text':
+                text = child.nodeValue;
+                // falls through
+            case 'P':
+            case 'B':
+                if (text === undefined) text = child.innerText || child.textContent || '';
+                text = text.trim();
+                if (text !== '') {
+                    if (/aux *alentours* *de/i.test(text)) result.txtHeure = text;
+                    if (/Connaissance *des* *Monstres/i.test(text)) result.ok = true;
+                    result.tabCdM.push(text);
+                }
+                break;
+            case 'TABLE':
+                for (const row of child.rows) {
+                    const cells = [];
+                    for (const cell of row.cells) {
+                        cells.push((cell.innerText || cell.textContent || '').trim());
+                    }
+                    if (cells.length >= 2) {
+                        if (/Blessure/i.test(cells[0])) {
+                            result.trBlessure = row;
+                            result.txtBlessure = cells[1];
+                        } else if (/Points* *de *Vie/i.test(cells[0])) {
+                            result.txtPv = cells[1];
+                        }
+                    }
+                    result.tabCdM.push(cells);
+                }
+                break;
+            case 'DIV':
+                cdmAnalyseElement(child, result, log);
+                break;
+            case 'BR':
+            case '#comment':
+            case 'STYLE':
+            case 'SCRIPT':
+                break;
+            case 'A':
+                if (child.title === 'Copier le texte') break;
+                // falls through
+            default:
+                text = child.innerText || child.textContent || '';
+                if (text !== '') result.tabCdM.push(text);
+                log.warn(`CdM : type d'élément non traité (${child.nodeName})`);
+                break;
+        }
+    }
+}
+
+/** v1 `MZ_analyseCdM`: parse one CdM container, `ignoreAbsent` for optional elements. */
+function cdmParseCdm(id, log, ignoreAbsent = false) {
+    const element = document.getElementById(id);
+    if (!element) {
+        return ignoreAbsent ? { ok: false } : { ok: false, error: `Pas d'elt ${id}` };
+    }
+    const result = { ok: false, tabCdM: [] };
+    cdmAnalyseElement(element, result, log);
+    return result;
+}
+
+/** v1 `insertButtonCdm`: add the send button, mobile template clone first. */
+function cdmInsertButton(nextName, onClick, text = 'Participer au bestiaire MZ') {
+    const template = document.getElementsByName(nextName)[0];
+    const container = template?.parentNode;
+    if (container) {
+        const clone = container.cloneNode(true);
+        const spans = [...clone.getElementsByTagName('span')];
+        if (spans.length > 0 && spans.every((span) => span.getElementsByTagName('span').length === 0)) {
+            for (const span of spans) span.textContent = text;
+            const input = clone.getElementsByTagName('input')[0];
+            if (input) {
+                input.addEventListener('click', onClick);
+                input.value = text;
+                input.type = 'button';
+                container.parentNode?.insertBefore(clone, container);
+                return input;
+            }
+        }
+    }
+
+    let target = template ?? document.getElementById(nextName);
+    if (!target) target = document.getElementsByTagName('tfoot')[0]?.getElementsByTagName('a')[0];
+    if (!target?.parentNode) return undefined;
+    const button = app.ui.el('a', {
+        class: ['submit', 'ui-btn'],
+        text,
+        attr: { href: '#' },
+        style: { marginLeft: '3px' },
+        on: {
+            click: (event) => {
+                event.preventDefault();
+                onClick(event);
+            },
+        },
+    });
+    target.parentNode.insertBefore(button, target);
+    return button;
+}
+
+/** Green status line inserted before the action's button, like v1 `MZ_comp_addMessage`. */
+function cdmAddMessage(log, nextName, message, id) {
+    let target = document.getElementsByName(nextName)[0];
+    if (target) target = target.parentNode;
+    else target = document.getElementById(nextName);
+    if (!target?.parentNode) {
+        log.warn(`CdM : impossible d'ajouter le message, pas de ${nextName}`);
+        return undefined;
+    }
+    const paragraph = app.ui.el('p', {
+        text: message,
+        style: { color: 'green' },
+        ...(id ? { attr: { id } } : {}),
+    });
+    target.parentNode.insertBefore(paragraph, target);
+    return paragraph;
+}
+
+/** v1 `getPVsRestants`: remaining PV text for the "Points de Vie restants" row. */
+function cdmPvsRestantsText(pvText, blessText) {
+    const bless = Number(String(blessText ?? '').match(/\d+/)?.[0]);
+    if (!bless) return undefined;
+    const numbers = (String(pvText ?? '').match(/\d+/g) ?? []).map(Number);
+    if (numbers.length === 0) return undefined;
+    const rest = vuePvsRestants({ min: numbers[0], max: numbers[1] }, bless);
+    let value;
+    if (rest.min) value = rest.max ? `Entre ${rest.min} et ${rest.max}` : `\u2A7E${rest.min}`;
+    else value = rest.max ? `\u2A7D${rest.max}` : 'inconnu';
+    return { label: 'Points de Vie restants : ', value };
+}
+
+/** v1 `MZ_comp_addPvRestant`: append the estimated remaining PV row after the wound row. */
+function cdmAddPvRestant(result, log) {
+    if (result.txtBlessure === undefined || result.txtPv === undefined || !result.trBlessure) return;
+    const pv = cdmPvsRestantsText(result.txtPv, result.txtBlessure);
+    if (!pv) return;
+    const tr = app.ui.el('tr');
+    const th = app.ui.el('th', { text: pv.label });
+    th.className = result.trBlessure.cells[0]?.className ?? '';
+    const td = app.ui.el('td', {}, [
+        pv.value,
+        app.ui.el('span', {
+            text: ' (Calculé par Mountyzilla)',
+            style: { fontSize: 'small', fontStyle: 'italic' },
+        }),
+    ]);
+    tr.append(th, td);
+    result.trBlessure.parentNode.insertBefore(tr, result.trBlessure.nextSibling);
+    log.debug(`CdM : PV restants estimés ${pv.value}`);
+}
+
+/** POST `cdm_json` to MZ and write the server answer into the button or status message. */
+async function cdmSend(ctx, data, { button, message } = {}) {
+    const setText = (text) => {
+        if (button) {
+            if (button.nodeName === 'INPUT' || button.nodeName === 'BUTTON') button.value = text;
+            else button.textContent = text;
+            if (button.parentNode?.firstChild?.nodeName === 'SPAN') {
+                button.parentNode.firstChild.textContent = text;
+            }
+        }
+        if (message) {
+            message.textContent = `Envoi à MZ : ${text}`;
+            message.style.textAlign = 'center';
+            message.style.fontSize = 'smaller';
+        }
+    };
+    try {
+        const response = await app.http.post(CDM_SEND_URL, {
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: `cdm_json=${encodeURIComponent(JSON.stringify(data))}`,
+        });
+        // v1 cleared the cached CdM list after a send so the next view fetches fresh data.
+        app.cache.remove('cdm');
+        app.cache.remove('cdm_merge');
+        setText(response);
+        if (button) button.disabled = true;
+        ctx.log.info(`CdM : envoi accepté (${response})`);
+    } catch (exc) {
+        setText(`Erreur MZ ${exc.message ?? 'inconnue'}`);
+        ctx.log.warn('CdM : envoi impossible', exc);
+    }
+}
+
+/** Competence or talent result page: parse `msgEffet`/`msgDiv`, auto-send or offer a button. */
+async function cdmSendComp(ctx) {
+    let result = cdmParseCdm('msgEffet', ctx.log, true);
+    if (!result.ok) result = cdmParseCdm('msgDiv', ctx.log, true);
+    if (!result.ok) {
+        ctx.log.debug('CdM : aucune CdM trouvée sur le résultat');
+        return;
+    }
+    cdmAddPvRestant(result, ctx.log);
+
+    const data = { tabCdM: result.tabCdM, idTroll: ctx.numTroll };
+    const hserveur = document.getElementById('hserveur');
+    if (hserveur) {
+        const tstamp = hserveur.innerText || hserveur.textContent;
+        if (tstamp !== undefined) data.tstamp = tstamp.replace(/\]/, '').trim();
+    }
+
+    if (app.options.get('cdm', 'autoSend')) {
+        const message = cdmAddMessage(ctx.log, 'termAction', 'CdM envoyée vers la base MountyZilla !', 'MZ_msgCdM');
+        await cdmSend(ctx, data, { message });
+        return;
+    }
+    const button = cdmInsertButton('termAction', () => cdmSend(ctx, data, { button }));
+    if (!button) ctx.log.warn("CdM : point d'insertion du bouton d'envoi introuvable");
+}
+
+/** Bot message: parse `messageContent`, require a timestamp, offer v1's manual send button. */
+async function cdmSendBot(ctx) {
+    const result = cdmParseCdm('messageContent', ctx.log);
+    if (!result.ok) {
+        if (result.error) {
+            ctx.log.warn(`CdM : ${result.error}`);
+            cdmAddMessage(ctx.log, 'bForward', `Erreur MZ, ${result.error}`);
+        }
+        return;
+    }
+    cdmAddPvRestant(result, ctx.log);
+
+    let txtHeure = result.txtHeure;
+    if (!txtHeure) {
+        const etimestamp = document.getElementById('messageDateHeure');
+        if (etimestamp) txtHeure = etimestamp.innerText || etimestamp.textContent || '';
+    }
+    const match = txtHeure?.match(/\d+\/\d+\/\d+ +\d+:\d+:\d+/);
+    if (!match) {
+        ctx.log.warn('CdM : pas de date/heure dans le message du bot');
+        cdmAddMessage(ctx.log, 'bForward', "Impossible d'envoyer la CdM à MZ, pas de date/heure");
+        return;
+    }
+
+    const data = { tabCdM: result.tabCdM, idTroll: ctx.numTroll, tstamp: match[0].trim(), bMsgBot: 1 };
+    // v1 keeps bot messages manual even when auto-send is enabled.
+    const button = cdmInsertButton('bForward', () => cdmSend(ctx, data, { button }));
+    if (!button) ctx.log.warn("CdM : point d'insertion du bouton d'envoi introuvable");
+}
+
 app.register({
     id: 'cdm',
     group: 'vue',
+    options: {
+        autoSend: {
+            type: 'bool',
+            label: 'Envoyer automatiquement les CdM vers la base MountyZilla',
+            default: true,
+            scope: 'troll',
+            // shortcut: switch hidden until auto-send is validated on live pages, show it again then.
+            visible: () => false,
+        },
+    },
     handlers: [{
         id: 'cdm/caracs',
         match: (page) => page.is('MH_Play/Play_vue'),
@@ -3506,6 +3779,8 @@ app.register({
                 return;
             }
 
+            // TODO: batch requests like v1 (`MZ_boutonSuiteCdM`, max 500 per request,
+            // and a button to ask for the remaining monsters' CdMs).
             const seen = new Set();
             const request = [];
             for (const [index, row] of monsters.entries()) {
@@ -3536,6 +3811,24 @@ app.register({
         phase: PHASE.fetch,
         order: 1,
         run: cdmMonsterView,
+    }, {
+        id: 'cdm/send',
+        match: (page) => page.is('MH_Play/Play_a_ActionResult')
+            || page.is('MH_Play/Play_a_TalentResult')
+            || page.is('Messagerie/ViewMessageBot'),
+        phase: PHASE.render,
+        order: 20,
+        guards: ['troll'],
+        async run(ctx) {
+            if (ctx.page.is('MH_Play/Play_a_ActionResult')) {
+                if (document.body?.id !== 'p_comptenceconnaissancedesmonstres') return;
+                await cdmSendComp(ctx);
+            } else if (ctx.page.is('MH_Play/Play_a_TalentResult')) {
+                await cdmSendComp(ctx);
+            } else {
+                await cdmSendBot(ctx);
+            }
+        },
     }],
 });
 /** *****************************************************************************

@@ -234,7 +234,25 @@ function vueMonsterLevelCell(row) {
     return td;
 }
 
-function vueCdmRow(label, value) {
+function vueLineBreakNodes(text) {
+    return String(text).split('\n').flatMap((line, index) => (index > 0 ? [app.ui.el('br'), line] : [line]));
+}
+
+/** Each power line: description before "- Affecte" is italic, targets stay normal. */
+function vuePouvoirNodes(text) {
+    return String(text).split('\n').flatMap((line, index) => {
+        const nodes = index > 0 ? [app.ui.el('br')] : [];
+        const marker = line.search(/-\s*Affecte/i);
+        if (marker <= 0) return [...nodes, line];
+        nodes.push(
+            app.ui.el('span', { style: { fontStyle: 'italic' } }, line.slice(0, marker)),
+            line.slice(marker),
+        );
+        return nodes;
+    });
+}
+
+function vueCdmRow(label, value, formatValue = vueLineBreakNodes) {
     if (value === undefined || value === null || value === '') return null;
     const mobile = !app.ui.isDesktop;
     return app.ui.el('tr', { class: 'mh_tdpage' }, [
@@ -248,9 +266,8 @@ function vueCdmRow(label, value) {
         }),
         app.ui.el('td', {
             class: 'mh_tdpage',
-            text: String(value),
             style: { overflowWrap: 'anywhere', padding: '5px' },
-        }),
+        }, formatValue(String(value))),
     ]);
 }
 
@@ -341,7 +358,7 @@ function vueMonsterPopupBody(cdm) {
         vueCdmMinMax('MM', cdm.MM),
         vueCdmMinMax('RM', cdm.RM),
         vueCdmMinMax('Durée du tour', cdm.duree, 'heures'),
-        vueCdmRow('Pouvoir', cdm.pouv),
+        vueCdmRow('Pouvoir', cdm.pouv, vuePouvoirNodes),
     ].filter(Boolean);
     if (rows.length === 0) return [app.ui.el('div', { text: 'Aucune donnée de CdM.', style: { padding: '6px' } })];
     const nodes = [

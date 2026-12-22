@@ -639,6 +639,15 @@ into a collapsed block before the `h3` (outer `1px solid var(--color-dark)` bord
 margin, header click toggles). It reuses the `cdm` cache when the monster is present; a cache
 miss is fetched but not written back (`shortcut:`).
 
+Sending a CdM is the `cdm/send` render handler: it parses competence/talent results
+(`msgEffet`, then `msgDiv`) and bot messages (`messageContent`) into v1's `tabCdM` shape, adds
+the estimated remaining PV row next to the wound row, and POSTs `cdm_json` to
+`cdmdispatcherV2.php`. Competence/talent results follow the per-troll `autoSend` option and
+otherwise insert a button before `termAction`; bot messages keep v1's manual button before
+`bForward` and send `bMsgBot: 1` after requiring a timestamp. A send clears the view's `cdm`
+cache and merge marker so the next view asks for fresh data. Batch fetching (v1's 500-per-request
+button for views with more monsters) is left as a `TODO` in `cdm/caracs`.
+
 Limits worth knowing: the name cell grows (PV/PA bars, caracs, icons) and may squeeze its
 neighbours; `cloneNode` drops `addEventListener` listeners (today the name cell only uses inline
 `href`); if MH re-renders a cell that was snapshotted, `original` goes stale and must be re-taken
