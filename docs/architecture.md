@@ -628,7 +628,7 @@ copies the Ref cell class and row background so diplomacy colours survive, and f
 `enrich.cdm`. The text is coloured by CDM `Mode` (blue/purple/orange) and stays empty until CDM
 answers. Gowaps/Flous are skipped like v1's `nivMZ_no` and duplicate ids are requested once.
 
-Clicking or tapping the level cell opens one fixed bottom-right popup built from `enrich.cdm`;
+Clicking or tapping the level cell opens the shared fixed bottom-right popup built from `enrich.cdm`;
 the ×, the header `h3`, or the same cell closes it (no timeout). The table drops v1's `CdM` row;
 the `Mode` sentence (`fondé sur …`) sits under it in `x-small` italic. The level row shows the
 estimated PX kill gain (from `v2.<troll>.profil.niveau`, or `? (visitez le profil privé)` without
@@ -653,7 +653,19 @@ SCIZ events are the `sciz/events` fetch handler on the event list pages (`View/P
 place, asks `hook/events` for the entity (`ai_IDPJ` or the current troll, with `as_EventType`'s
 first word as filter), matches by timestamp within 5 s, and swaps type/description while keeping
 MH's originals in memory. The logo button toggles MH/SCIZ display and stores the choice under
-`SCIZ_SHOW_EVENTS` (`false` hides SCIZ).
+`SCIZ_SHOW_EVENTS` (`false` hides SCIZ). Its logo uses the same placement as the view's.
+
+SCIZ view data is the `sciz/vue` fetch handler on `MH_Play/Play_vue`. Monsters found in the
+bestiaire get a column after `Actions` on desktop (after `Dist.` on mobile), and trolls with SCIZ
+data get one after `Dist.`, with the SCIZ logo in `thead`; each enriched row has a Tabler `script`
+button opening the same bottom-right popup as CdM
+(bestiaire fetched on click for monsters, PV/DLA/PA/fatigue/concentration/caracs for trolls).
+Treasures and mushrooms (capped at 100), traps (missing ones inserted at their sorted position)
+and portals replace the name cell inline; an empty guild cell is filled from SCIZ. One 50 px SCIZ
+logo toggles all SCIZ view insertion globally, like events, and stores `SCIZ_SHOW_VIEW` (`false`
+restores the MH cells, hides the column and rows only SCIZ knows). It is appended at the end of
+`<main>` on desktop; on mobile a 20 px icon is positioned immediately right of the footer's
+`Activer`/`Refresh` link.
 
 Limits worth knowing: the name cell grows (PV/PA bars, caracs, icons) and may squeeze its
 neighbours; `cloneNode` drops `addEventListener` listeners (today the name cell only uses inline

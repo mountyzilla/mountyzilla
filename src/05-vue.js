@@ -170,7 +170,7 @@ function vueRowsUpdate(model, extractedRows, nodes) {
 }
 
 const VUE_CDM_COLORS = { cdm: 'blue', stat: 'purple', statV1: 'orange' };
-const VUE_CDM_POPUP_ID = 'mz-vue-cdm';
+const VUE_POPUP_ID = 'mz-vue-popup';
 
 /** Same display as v1's mkMinMaxHTML, without the HTML span. */
 function vueMinMax(value) {
@@ -374,20 +374,24 @@ function vueMonsterPopupBody(cdm) {
     return nodes;
 }
 
-/** One popup, bottom-right, closed by its × or by clicking the same level cell again. */
-function vueToggleMonsterPopup(row) {
-    const key = `${row.type}:${row.id}`;
-    const existing = document.getElementById(VUE_CDM_POPUP_ID);
-    if (existing?.dataset.row === key) {
-        existing.remove();
-        return;
-    }
-    const cdm = row.enrich.cdm;
-    if (!cdm) return;
+function vueClosePopup() {
+    document.getElementById(VUE_POPUP_ID)?.remove();
+}
 
+/** True when the popup was showing this key and was closed; else caller opens new content. */
+function vuePopupToggled(key) {
+    const existing = document.getElementById(VUE_POPUP_ID);
+    if (existing?.dataset.row !== key) return false;
+    existing.remove();
+    return true;
+}
+
+/** Shared bottom-right popup (CDM and SCIZ), closed by its ×, its title or the source icon. */
+function vueShowPopup(key, title, bodyNodes) {
+    const existing = document.getElementById(VUE_POPUP_ID);
     const box = existing ?? app.ui.el('div', {
         class: 'mh_tdpage',
-        attr: { id: VUE_CDM_POPUP_ID },
+        attr: { id: VUE_POPUP_ID },
         style: {
             position: 'fixed',
             right: '10px',
@@ -432,7 +436,7 @@ function vueToggleMonsterPopup(row) {
         },
     }, [
         app.ui.el('h3', {
-            text: `CdM de ${row.base.nom} (N° ${row.id})`,
+            text: title,
             style: { margin: '0', fontSize: '1em', cursor: 'pointer' },
             on: { click: () => box.remove() },
         }),
@@ -440,8 +444,17 @@ function vueToggleMonsterPopup(row) {
     ]);
     const body = app.ui.el('div', {
         style: { minHeight: '0', overflowY: 'auto' },
-    }, vueMonsterPopupBody(cdm));
+    }, bodyNodes);
     box.replaceChildren(header, body);
+    return { box, body };
+}
+
+function vueToggleMonsterPopup(row) {
+    const key = `cdm:${row.type}:${row.id}`;
+    if (vuePopupToggled(key)) return;
+    const cdm = row.enrich.cdm;
+    if (!cdm) return;
+    vueShowPopup(key, `CdM de ${row.base.nom} (N° ${row.id})`, vueMonsterPopupBody(cdm));
 }
 
 function vueRenderMonsterLevel(row) {

@@ -3008,7 +3008,7 @@ function vueRowsUpdate(model, extractedRows, nodes) {
 }
 
 const VUE_CDM_COLORS = { cdm: 'blue', stat: 'purple', statV1: 'orange' };
-const VUE_CDM_POPUP_ID = 'mz-vue-cdm';
+const VUE_POPUP_ID = 'mz-vue-popup';
 
 /** Same display as v1's mkMinMaxHTML, without the HTML span. */
 function vueMinMax(value) {
@@ -3212,20 +3212,24 @@ function vueMonsterPopupBody(cdm) {
     return nodes;
 }
 
-/** One popup, bottom-right, closed by its × or by clicking the same level cell again. */
-function vueToggleMonsterPopup(row) {
-    const key = `${row.type}:${row.id}`;
-    const existing = document.getElementById(VUE_CDM_POPUP_ID);
-    if (existing?.dataset.row === key) {
-        existing.remove();
-        return;
-    }
-    const cdm = row.enrich.cdm;
-    if (!cdm) return;
+function vueClosePopup() {
+    document.getElementById(VUE_POPUP_ID)?.remove();
+}
 
+/** True when the popup was showing this key and was closed; else caller opens new content. */
+function vuePopupToggled(key) {
+    const existing = document.getElementById(VUE_POPUP_ID);
+    if (existing?.dataset.row !== key) return false;
+    existing.remove();
+    return true;
+}
+
+/** Shared bottom-right popup (CDM and SCIZ), closed by its ×, its title or the source icon. */
+function vueShowPopup(key, title, bodyNodes) {
+    const existing = document.getElementById(VUE_POPUP_ID);
     const box = existing ?? app.ui.el('div', {
         class: 'mh_tdpage',
-        attr: { id: VUE_CDM_POPUP_ID },
+        attr: { id: VUE_POPUP_ID },
         style: {
             position: 'fixed',
             right: '10px',
@@ -3270,7 +3274,7 @@ function vueToggleMonsterPopup(row) {
         },
     }, [
         app.ui.el('h3', {
-            text: `CdM de ${row.base.nom} (N° ${row.id})`,
+            text: title,
             style: { margin: '0', fontSize: '1em', cursor: 'pointer' },
             on: { click: () => box.remove() },
         }),
@@ -3278,8 +3282,17 @@ function vueToggleMonsterPopup(row) {
     ]);
     const body = app.ui.el('div', {
         style: { minHeight: '0', overflowY: 'auto' },
-    }, vueMonsterPopupBody(cdm));
+    }, bodyNodes);
     box.replaceChildren(header, body);
+    return { box, body };
+}
+
+function vueToggleMonsterPopup(row) {
+    const key = `cdm:${row.type}:${row.id}`;
+    if (vuePopupToggled(key)) return;
+    const cdm = row.enrich.cdm;
+    if (!cdm) return;
+    vueShowPopup(key, `CdM de ${row.base.nom} (N° ${row.id})`, vueMonsterPopupBody(cdm));
 }
 
 function vueRenderMonsterLevel(row) {
@@ -3869,14 +3882,19 @@ app.register({
 });
 /** *****************************************************************************
  *  SCIZ: fetch view data (trolls, bestiaire, treasures, mushrooms, traps,
- *  portals) into the shared row model, and replace MH event rows with SCIZ's
- *  versions on event pages.
+ *  portals) into the shared row model, insert it into the view, and replace MH
+ *  event rows with SCIZ's versions on event pages.
  *******************************************************************************/
 
 const SCIZ_URL = 'https://www.sciz.fr/api';
 const SCIZ_EVENTS_MAX_DELTA = 5000; // ms tolerance when matching an MH event to a SCIZ one
+const SCIZ_VIEW_MAX_TREASURES = 100;
+const SCIZ_VIEW_MAX_MUSHROOMS = 100;
 const SCIZ_SHOW_EVENTS_KEY = 'SCIZ_SHOW_EVENTS';
+const SCIZ_SHOW_VIEW_KEY = 'SCIZ_SHOW_VIEW';
 const SCIZ_EVENT_STYLE_ID = 'mz-sciz-event-style';
+const SCIZ_CELL_ORIGINALS = new WeakMap();
+const SCIZ_BESTIAIRE_TEXT = new WeakMap();
 
 function scizPost(jwt, path, key, body) {
     return app.http.postJson(`${SCIZ_URL}/${path}`, {
@@ -3934,7 +3952,7 @@ async function scizBestiaire(model, jwt) {
 }
 
 async function scizTreasures(model, jwt) {
-    const rows = scizRows(model, 'tresors');
+    const rows = scizRows(model, 'tresors').slice(0, SCIZ_VIEW_MAX_TREASURES);
     if (rows.length === 0) return;
     const data = await scizPost(jwt, 'hook/treasures', 'sciz.treasures', {
         ids: rows.map((row) => row.id),
@@ -3947,7 +3965,7 @@ async function scizTreasures(model, jwt) {
 }
 
 async function scizMushrooms(model, jwt) {
-    const rows = scizRows(model, 'champignons');
+    const rows = scizRows(model, 'champignons').slice(0, SCIZ_VIEW_MAX_MUSHROOMS);
     if (rows.length === 0) return;
     const data = await scizPost(jwt, 'hook/mushrooms', 'sciz.mushrooms', {
         ids: rows.map((row) => row.id),
@@ -3970,12 +3988,14 @@ async function scizTraps(model, jwt) {
         view_v: pos.vueV,
     });
     for (const piege of data.traps ?? []) {
+        const existed = model.has(`lieux:${piege.id}`);
         const row = vueUpsert(model, 'lieux', piege.id, {
             nom: `Piège à ${piege.type}`,
             x: piege.pos_x,
             y: piege.pos_y,
             n: piege.pos_n,
         });
+        if (!existed) row.scizHidden = true;
         row.enrich.caracs = piege;
     }
 }
@@ -4006,6 +4026,35 @@ function scizEventIcon(name, height) {
             style: { height: `${height}px` },
         }),
     ]);
+}
+
+/** Events/view switch logo: footer action on mobile, end of main on desktop. */
+function scizMountLogo() {
+    const footer = document.getElementById('footer') ?? document.querySelector('footer');
+    const action = footer?.querySelector?.('a.left') ?? footer?.querySelector?.('a');
+    if (action) {
+        const height = 20;
+        const img = app.ui.el('img', {
+            attr: { src: 'https://www.sciz.fr/static/sciz-logo-quarter.png', alt: 'SCIZ icon' },
+            style: { height: `${height}px`, position: 'absolute', cursor: 'pointer' },
+        });
+        const footerRect = footer.getBoundingClientRect?.();
+        const actionRect = action.getBoundingClientRect?.();
+        if (footerRect && actionRect?.width) {
+            img.style.left = `${actionRect.right - footerRect.left + 4}px`;
+            img.style.top = `${actionRect.top - footerRect.top + (actionRect.height - height) / 2}px`;
+        }
+        action.parentNode.insertBefore(img, action.nextSibling);
+        img.title = 'Afficher ou masquer les données SCIZ';
+        return img;
+    }
+    const logo = scizEventIcon('sciz-logo-quarter.png', 50);
+    const img = logo.querySelector('img');
+    img.style.cursor = 'pointer';
+    img.title = 'Afficher ou masquer les données SCIZ';
+    const main = document.querySelector('main') ?? document.body;
+    main.append(logo);
+    return img;
 }
 
 function scizEventStyle() {
@@ -4166,9 +4215,7 @@ async function scizEvents(ctx) {
     if (showSciz) applyEvents(true);
 
     if (table) {
-        const logo = scizEventIcon('sciz-logo-quarter.png', 50);
-        const img = logo.querySelector('img');
-        img.style.cursor = 'pointer';
+        const img = scizMountLogo();
         img.style.opacity = showSciz ? '1' : '0.5';
         img.addEventListener('click', () => {
             showSciz = !showSciz;
@@ -4177,9 +4224,568 @@ async function scizEvents(ctx) {
             if (showSciz) app.storage.remove(SCIZ_SHOW_EVENTS_KEY);
             else app.storage.set(SCIZ_SHOW_EVENTS_KEY, false);
         });
-        table.parentNode.insertBefore(logo, table.nextSibling);
     }
     ctx.log.info(`SCIZ : ${replaced}/${events.length} événement(s) remplacé(s)`);
+}
+
+function scizBold(text) {
+    return app.ui.el('b', { text: String(text) });
+}
+
+function scizHiddenIcon(label) {
+    return app.ui.el('img', {
+        attr: {
+            src: '/mountyhall/Images/hidden.png',
+            alt: `[${label}]`,
+            title: label,
+            width: '15',
+            height: '15',
+        },
+    });
+}
+
+function scizDetectHiddenLabel(row, cell) {
+    const nom = String(row.base?.nom ?? '');
+    for (const label of ['Enterré', 'Caché']) if (nom.includes(label)) return label;
+    for (const img of cell?.querySelectorAll?.('img') ?? []) {
+        if (!String(img.getAttribute?.('src') ?? '').includes('hidden.png')) continue;
+        const label = String(img.getAttribute?.('alt') ?? img.getAttribute?.('title') ?? '')
+            .replace(/^\[|\]$/g, '');
+        if (label) return label;
+    }
+    return undefined;
+}
+
+function scizPrintTreasure(tresor, row) {
+    const nom = tresor.nom ?? row.base.nom ?? '';
+    const nodes = [String(nom)];
+    if (tresor.templates && tresor.templates !== nom) nodes.push(' ', scizBold(tresor.templates));
+    if (tresor.mithril) nodes.push(' ', scizBold('en Mithril'));
+    if (tresor.effet) nodes.push(` (${tresor.effet})`);
+    if (row.scizHiddenLabel === 'Enterré' || String(row.base.nom ?? '').includes('Enterré')) {
+        nodes.push(scizHiddenIcon('Enterré'));
+    }
+    return nodes;
+}
+
+function scizPrintMushroom(champignon, row) {
+    const nodes = [String(champignon.nom ?? row.base.nom ?? '')];
+    if (champignon.qualite) nodes.push(' ', scizBold(champignon.qualite));
+    return nodes;
+}
+
+function scizPrintTrap(piege, row) {
+    const text = `Piège à ${piege.type}`
+        + (piege.mm ? ` (MM ${piege.mm})` : '')
+        + (piege.creation_datetime ? ` - ${piege.creation_datetime}` : '');
+    const nodes = [app.ui.el('span', { text, style: { color: '#990000' } })];
+    if (row.scizHidden || row.scizHiddenLabel === 'Caché' || String(row.base.nom ?? '').includes('Caché')) {
+        nodes.push(scizHiddenIcon('Caché'));
+    }
+    return nodes;
+}
+
+function scizPrintPortal(portail) {
+    return [
+        'Portail de Téléportaion de ',
+        app.ui.el('a', {
+            text: String(portail.owner_nom ?? ''),
+            class: 'troll',
+            attr: { href: `javascript:PVT(${portail.owner_id})` },
+        }),
+        ` vers X = ${portail.pos_x_dst} | Y = ${portail.pos_y_dst} | N = ${portail.pos_n_dst}`,
+    ];
+}
+
+function scizPrintLieu(row) {
+    return /Portail/.test(String(row.base.nom ?? ''))
+        ? scizPrintPortal(row.enrich.caracs)
+        : scizPrintTrap(row.enrich.caracs, row);
+}
+
+function scizPrintTroll(t) {
+    const hasPv = t.pdv !== null && t.pdv !== undefined && t.pdv_max !== null && t.pdv_max !== undefined;
+    const percent = hasPv ? Math.min(100, t.pdv / t.pdv_max * 100) : -1;
+    const color = percent === -1 ? '#424242' : percent < 40 ? '#ff5252' : percent < 80 ? '#fb8c00' : '#4caf50';
+    const total = t.pdv_max === null || t.pdv_max === undefined ? '?' : t.pdv_max;
+    const blockStyle = {
+        display: 'inline-block',
+        paddingLeft: '10px',
+        marginLeft: '10px',
+        borderLeft: '1px solid black',
+        whiteSpace: 'pre-wrap',
+    };
+    const bar = app.ui.el('div', {
+        style: {
+            display: 'inline-block',
+            width: '75px',
+            marginRight: '5px',
+        },
+    }, [
+        app.ui.el('div', {
+            style: {
+                width: '100%',
+                backgroundColor: '#e0e0e0',
+                padding: '1px',
+                borderRadius: '1px',
+                boxShadow: 'inset 0 1px 3px rgba(0, 0, 0, .2)',
+            },
+        }, [
+            app.ui.el('span', {
+                style: {
+                    display: 'block',
+                    height: '5px',
+                    borderRadius: '1px',
+                    backgroundColor: color,
+                    width: `${percent === -1 ? 0 : percent}%`,
+                },
+            }),
+        ]),
+    ]);
+    const nodes = [
+        bar,
+        `${t.pdv} / ${total}`,
+        app.ui.el('div', { text: `DLA ${t.dla}`, style: blockStyle }),
+        app.ui.el('div', { text: `<= ${t.pa} PA`, style: blockStyle }),
+        app.ui.el('div', { text: `Fatigue ${String(t.fatigue).slice(-3)}`, style: blockStyle }),
+        app.ui.el('div', { text: `Conc ${String(t.concentration).slice(-2)}%`, style: blockStyle }),
+    ];
+    if (t.caracs) {
+        nodes.push(app.ui.el('div', {
+            text: String(t.caracs),
+            style: { marginTop: '6px', fontSize: 'smaller', whiteSpace: 'pre-wrap' },
+        }));
+    }
+    return app.ui.el('div', {
+        style: {
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            rowGap: '4px',
+            fontSize: app.ui.isDesktop ? 'inherit' : 'smaller',
+        },
+    }, nodes);
+}
+
+function scizBestiaireNodes(text) {
+    return [app.ui.el('pre', {
+        text,
+        style: { margin: '0', whiteSpace: 'pre-wrap', fontFamily: 'inherit' },
+    })];
+}
+
+async function scizOpenMonsterPopup(row, ctx, jwt) {
+    const key = `sciz:monstres:${row.id}`;
+    const { box, body } = vueShowPopup(key, `[SCIZ] ${row.base.nom}`, []);
+    body.style.padding = '6px';
+    const setBody = (nodes) => {
+        if (box.dataset.row === key) body.replaceChildren(...[].concat(nodes));
+    };
+    const cached = SCIZ_BESTIAIRE_TEXT.get(row);
+    if (cached !== undefined) {
+        setBody(scizBestiaireNodes(cached));
+        return;
+    }
+    const parsed = scizMonsterName(row.base.nom);
+    if (!parsed) {
+        setBody("Pas d'info sur ce monstre");
+        return;
+    }
+    setBody('La chauve-souris va bientôt revenir...');
+    try {
+        const data = await app.http.postJson(`${SCIZ_URL}/bestiaire`, {
+            headers: { Authorization: jwt, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: parsed.name, age: parsed.age }),
+        });
+        if (data?.bestiaire === null || data?.bestiaire === undefined) {
+            setBody("Pas d'info sur ce monstre");
+            return;
+        }
+        const text = String(data.bestiaire).replace(/Blason.*/, '');
+        SCIZ_BESTIAIRE_TEXT.set(row, text);
+        setBody(scizBestiaireNodes(text));
+    } catch (exc) {
+        ctx?.log?.warn('SCIZ : bestiaire en échec', exc);
+        setBody("Problème de JWT SCIZ, désactiver l'option Mountyzilla si non utilisée.");
+    }
+}
+
+function scizOpenTrollPopup(row) {
+    const key = `sciz:trolls:${row.id}`;
+    const { body } = vueShowPopup(key, `[SCIZ] ${row.base.nom}`, [scizPrintTroll(row.enrich.caracs)]);
+    body.style.padding = '6px';
+}
+
+function scizScriptButton(row, ctx, jwt) {
+    const button = app.ui.el('button', {
+        class: 'mz-sciz-script',
+        attr: {
+            type: 'button',
+            title: 'Afficher les données SCIZ',
+            'aria-label': 'Afficher les données SCIZ',
+        },
+        style: {
+            border: 'none',
+            background: 'transparent',
+            padding: '0',
+            cursor: 'pointer',
+            color: 'var(--color-link)',
+            display: 'inline-flex',
+            alignItems: 'center',
+        },
+    }, [app.ui.icon('script', { size: 18 })]);
+    button.addEventListener('click', () => {
+        const key = `sciz:${row.type}:${row.id}`;
+        if (vuePopupToggled(key)) return;
+        if (row.type === 'monstres') scizOpenMonsterPopup(row, ctx, jwt);
+        else scizOpenTrollPopup(row);
+    });
+    return button;
+}
+
+function scizCaptureCell(cell) {
+    if (!SCIZ_CELL_ORIGINALS.has(cell)) {
+        SCIZ_CELL_ORIGINALS.set(cell, [...(cell.childNodes ?? [])].map((node) => node.cloneNode(true)));
+    }
+}
+
+function scizRestoreCell(cell) {
+    const original = (SCIZ_CELL_ORIGINALS.get(cell) ?? []).map((node) => node.cloneNode(true));
+    cell.replaceChildren(...original);
+}
+
+function scizHasClass(node, name) {
+    if (node?.classList?.contains?.(name)) return true;
+    return String(node?.className ?? '').split(/\s+/).includes(name);
+}
+
+function scizRowTable(row) {
+    return row.tr?.closest?.('table') ?? document.getElementById(`VUE_${row.type}`);
+}
+
+function scizDistance(base) {
+    const pos = scizPosition();
+    if (!pos) return undefined;
+    const x = Number(base.x);
+    const y = Number(base.y);
+    const n = Number(base.n);
+    const px = Number(pos.x);
+    const py = Number(pos.y);
+    const pn = Number(pos.n);
+    if (![x, y, n, px, py, pn].every(Number.isFinite)) return undefined;
+    const distH = Math.max(Math.abs(x - px), Math.abs(y - py));
+    const distV = n - pn;
+    return { distH, distV, dist: Math.max(distH, Math.abs(distV)) };
+}
+
+function scizCompareRows(a, b) {
+    const da = scizDistance(a.base)?.dist ?? Number.POSITIVE_INFINITY;
+    const db = scizDistance(b.base)?.dist ?? Number.POSITIVE_INFINITY;
+    if (da !== db) return da - db;
+    for (const key of ['x', 'y', 'n']) {
+        const av = a.base[key] ?? Number.POSITIVE_INFINITY;
+        const bv = b.base[key] ?? Number.POSITIVE_INFINITY;
+        if (av !== bv) return av - bv;
+    }
+    const aid = Number(a.id);
+    const bid = Number(b.id);
+    if (Number.isFinite(aid) && Number.isFinite(bid)) return aid - bid;
+    return String(a.id).localeCompare(String(b.id));
+}
+
+function scizFillDist(td, row) {
+    const dist = scizDistance(row.base);
+    if (!dist) {
+        td.textContent = '';
+        return;
+    }
+    td.setAttribute('data-sort-value', `${dist.distH}${dist.distV + 100}`);
+    if (scizHasClass(td, 'hv')) {
+        let text = `${dist.distH}|`;
+        if (dist.distV >= 10) text += `+${dist.distV}`;
+        else if (dist.distV > 0) text += `\u2007+${dist.distV}`;
+        else if (dist.distV === 0) text += '\u2007\u20070';
+        else if (dist.distV > -10) text += `\u2007\u2212${Math.abs(dist.distV)}`;
+        else text += `\u2212${Math.abs(dist.distV)}`;
+        td.textContent = text;
+    } else {
+        td.textContent = String(dist.dist);
+    }
+}
+
+function scizFillRowCell(td, row, label) {
+    const base = row.base ?? {};
+    const caracs = row.enrich?.caracs;
+    switch (label) {
+        case 'dist': scizFillDist(td, row); break;
+        case 'ref':
+        case 'réf': td.textContent = String(row.id); break;
+        case 'nom':
+            if (row.type === 'trolls') {
+                td.append(app.ui.el('a', {
+                    class: 'troll',
+                    text: String(base.nom ?? ''),
+                    attr: { href: `javascript:PVT(${row.id})` },
+                }));
+            } else {
+                td.textContent = String(base.nom ?? '');
+                if (row.type === 'lieux' && row.scizHidden) td.append(scizHiddenIcon('Caché'));
+            }
+            break;
+        case 'guilde':
+            if (row.type === 'trolls') {
+                const nom = base.guilde || caracs?.guilde_nom;
+                if (nom) {
+                    if (caracs?.guilde_id) {
+                        td.append(app.ui.el('a', {
+                            text: String(nom),
+                            attr: { href: `javascript:PVG(${caracs.guilde_id})` },
+                        }));
+                    } else {
+                        td.textContent = String(nom);
+                    }
+                }
+            }
+            break;
+        case 'niv':
+            if (row.type === 'trolls') {
+                const level = base.niveau ?? '';
+                if (!app.ui.isDesktop) {
+                    const letters = { Tomawak: 'T', Kastar: 'K', Durakuir: 'D', Skrim: 'S', Nkrwapu: 'N', Darkling: 'G' };
+                    td.textContent = base.race ? `${letters[base.race] ?? ''}${level}` : String(level);
+                } else {
+                    td.textContent = String(level);
+                }
+            }
+            break;
+        case 'race':
+            if (row.type === 'trolls' && app.ui.isDesktop) td.textContent = String(base.race ?? '');
+            break;
+        case 'x': td.textContent = String(base.x ?? ''); break;
+        case 'y': td.textContent = String(base.y ?? ''); break;
+        case 'n': td.textContent = String(base.n ?? ''); break;
+        default: break;
+    }
+}
+
+function scizBuildRow(row, table) {
+    const head = table.tHead?.rows?.[0];
+    const tbody = table.tBodies?.[0];
+    const template = tbody ? [...(tbody.rows ?? [])].find((tr) => tr.cells?.length >= 5) : undefined;
+    const base = row.base ?? {};
+    const tr = app.ui.el('tr', { class: 'mh_tdpage' });
+    tr.setAttribute('data-xyn', `${base.x};${base.y};${base.n}`);
+    const cells = head ? [...head.cells].map((headCell, index) => {
+        const templateCell = template?.cells?.[index];
+        const display = templateCell?.style?.display
+            || (headCell.style?.display === 'none' ? 'none' : 'table-cell');
+        const td = app.ui.el('td', {
+            class: templateCell?.className || undefined,
+            style: { display },
+        });
+        if (templateCell?.style?.backgroundColor) td.style.backgroundColor = templateCell.style.backgroundColor;
+        scizFillRowCell(td, row, vueHeaderLabel(headCell));
+        return td;
+    }) : [];
+    tr.append(...cells);
+    return tr;
+}
+
+function scizInsertMissingRows(model, type) {
+    const table = document.getElementById(`VUE_${type}`);
+    const tbody = table?.tBodies?.[0];
+    if (!tbody) return;
+    for (const row of scizRows(model, type).filter((candidate) => !candidate.tr)) {
+        const tr = scizBuildRow(row, table);
+        const next = scizRows(model, type)
+            .filter((other) => other !== row && other.tr)
+            .find((other) => scizCompareRows(row, other) < 0);
+        if (next) tbody.insertBefore(tr, next.tr);
+        else tbody.insertBefore(tr, null);
+        row.tr = tr;
+        row.scizInserted = true;
+    }
+}
+
+function scizGuildNodes(caracs) {
+    const nom = caracs?.guilde_nom;
+    if (!nom) return undefined;
+    if (caracs.guilde_id) {
+        return [app.ui.el('a', {
+            text: String(nom),
+            attr: { href: `javascript:PVG(${caracs.guilde_id})` },
+        })];
+    }
+    return [String(nom)];
+}
+
+function scizColumnAnchor(table, type) {
+    const columns = vueColumns(table);
+    if (!columns) return undefined;
+    if (type === 'monstres' && app.ui.isDesktop && columns.actions !== undefined) return columns.actions;
+    return columns.dist;
+}
+
+function scizEnsureColumn(table, type) {
+    const head = table.tHead?.rows?.[0];
+    if (!head) return false;
+    const anchor = scizColumnAnchor(table, type);
+    if (anchor === undefined) return false;
+    if (![...head.cells].some((cell) => scizHasClass(cell, 'mz-sciz-col'))) {
+        const anchorCell = head.cells[anchor];
+        if (!anchorCell) return false;
+        const th = app.ui.el('th', {
+            class: 'mz-sciz-col',
+            attr: { title: 'Données SCIZ' },
+            style: { display: 'table-cell', width: '20px', padding: '0 2px', fontWeight: 'normal' },
+        }, [scizEventIcon('sciz-logo-quarter.png', 15)]);
+        anchorCell.parentNode.insertBefore(th, anchorCell.nextSibling);
+    }
+    for (const tr of table.tBodies?.[0]?.rows ?? []) {
+        if (tr.cells.length < 5 || [...tr.cells].some((cell) => scizHasClass(cell, 'mz-sciz-col'))) continue;
+        const anchorCell = tr.cells[anchor];
+        if (!anchorCell) continue;
+        const td = app.ui.el('td', {
+            class: 'mz-sciz-col',
+            style: {
+                display: 'table-cell',
+                width: '20px',
+                textAlign: 'center',
+                verticalAlign: 'middle',
+                padding: '0 2px',
+            },
+        });
+        const background = tr.style?.backgroundColor || anchorCell.style?.backgroundColor;
+        if (background) td.style.backgroundColor = background;
+        anchorCell.parentNode.insertBefore(td, anchorCell.nextSibling);
+    }
+    return true;
+}
+
+function scizColumnCells(table) {
+    const cells = [];
+    const head = table.tHead?.rows?.[0];
+    if (head) cells.push(...[...head.cells].filter((cell) => scizHasClass(cell, 'mz-sciz-col')));
+    for (const tr of table.tBodies?.[0]?.rows ?? []) {
+        cells.push(...[...tr.cells].filter((cell) => scizHasClass(cell, 'mz-sciz-col')));
+    }
+    return cells;
+}
+
+function scizEnsureCell(row) {
+    const tr = row.tr;
+    if (!tr) return undefined;
+    const existing = [...(tr.cells ?? [])].find((cell) => scizHasClass(cell, 'mz-sciz-col'));
+    if (existing) return existing;
+    const table = scizRowTable(row);
+    if (!table) return undefined;
+    const anchor = scizColumnAnchor(table, row.type);
+    const anchorCell = anchor === undefined ? undefined : tr.cells[anchor];
+    if (!anchorCell) return undefined;
+    const td = app.ui.el('td', {
+        class: 'mz-sciz-col',
+        style: {
+            display: 'table-cell',
+            width: '20px',
+            textAlign: 'center',
+            verticalAlign: 'middle',
+            padding: '0 2px',
+        },
+    });
+    const background = tr.style?.backgroundColor || anchorCell.style?.backgroundColor;
+    if (background) td.style.backgroundColor = background;
+    anchorCell.parentNode.insertBefore(td, anchorCell.nextSibling);
+    return td;
+}
+
+function scizFormatInline(row) {
+    if (row.type === 'tresors') return scizPrintTreasure(row.enrich.caracs, row);
+    if (row.type === 'champignons') return scizPrintMushroom(row.enrich.caracs, row);
+    if (row.type === 'lieux') return scizPrintLieu(row);
+}
+
+function scizRenderView(model, jwt, ctx) {
+    scizInsertMissingRows(model, 'trolls');
+    scizInsertMissingRows(model, 'lieux');
+
+    let showSciz = app.storage.get(SCIZ_SHOW_VIEW_KEY) !== false;
+    const rows = [...model.values()];
+    const insertedRows = rows.filter((row) => row.scizInserted);
+    const inline = [];
+    const scripts = [];
+    const switches = [];
+    const tables = new Set();
+
+    for (const type of ['monstres', 'trolls']) {
+        const dataRows = scizRows(model, type).filter((row) => row.tr
+            && (type === 'monstres' ? row.enrich.bestiaire : row.enrich.caracs));
+        const rowTables = new Map();
+        for (const row of dataRows) {
+            const table = scizRowTable(row);
+            if (table) rowTables.set(table, true);
+        }
+        for (const table of rowTables.keys()) {
+            if (scizEnsureColumn(table, type)) tables.add(table);
+        }
+        for (const row of dataRows) {
+            const table = scizRowTable(row);
+            if (!table || !tables.has(table)) continue;
+            const cell = scizEnsureCell(row);
+            if (!cell) continue;
+            const button = scizScriptButton(row, ctx, jwt);
+            cell.replaceChildren(button);
+            scripts.push({ button, row });
+        }
+    }
+
+    for (const row of rows) {
+        if (!row.tr || !row.enrich?.caracs) continue;
+        const table = scizRowTable(row);
+        if (!table) continue;
+        if (row.type === 'tresors' || row.type === 'champignons' || row.type === 'lieux') {
+            const columns = vueColumns(table);
+            const nom = columns?.nom === undefined ? undefined : row.tr.cells[columns.nom];
+            if (!nom) continue;
+            row.scizHiddenLabel = scizDetectHiddenLabel(row, nom);
+            scizCaptureCell(nom);
+            inline.push({ cell: nom, render: () => scizFormatInline(row) });
+            tables.add(table);
+        }
+        if (row.type === 'trolls' && !row.base.guilde) {
+            const columns = vueColumns(table);
+            const guilde = columns?.guilde === undefined ? undefined : row.tr.cells[columns.guilde];
+            if (!guilde || !scizGuildNodes(row.enrich.caracs)) continue;
+            scizCaptureCell(guilde);
+            inline.push({ cell: guilde, render: () => scizGuildNodes(row.enrich.caracs) });
+            tables.add(table);
+        }
+    }
+
+    const apply = (show) => {
+        for (const entry of scripts) entry.button.style.display = show ? 'inline-flex' : 'none';
+        for (const row of insertedRows) if (row.tr) row.tr.style.display = show ? '' : 'none';
+        for (const table of tables) {
+            for (const cell of scizColumnCells(table)) cell.style.display = show ? 'table-cell' : 'none';
+        }
+        for (const entry of inline) {
+            if (show) entry.cell.replaceChildren(...[].concat(entry.render() ?? []));
+            else scizRestoreCell(entry.cell);
+        }
+        for (const entry of switches) entry.img.style.opacity = show ? '1' : '0.5';
+        if (!show) vueClosePopup();
+    };
+
+    if (tables.size > 0) {
+        const img = scizMountLogo();
+        img.addEventListener('click', () => {
+            showSciz = !showSciz;
+            if (showSciz) app.storage.remove(SCIZ_SHOW_VIEW_KEY);
+            else app.storage.set(SCIZ_SHOW_VIEW_KEY, false);
+            apply(showSciz);
+        });
+        switches.push({ img });
+    }
+    apply(showSciz);
 }
 
 app.register({
@@ -4226,6 +4832,7 @@ app.register({
                 }
             });
 
+            scizRenderView(model, jwt, ctx);
             const rows = [...model.values()];
             const caracs = rows.filter((row) => row.enrich.caracs).length;
             const bestiaire = rows.filter((row) => row.enrich.bestiaire).length;
