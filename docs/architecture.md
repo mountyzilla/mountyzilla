@@ -648,6 +648,13 @@ otherwise insert a button before `termAction`; bot messages keep v1's manual but
 cache and merge marker so the next view asks for fresh data. Batch fetching (v1's 500-per-request
 button for views with more monsters) is left as a `TODO` in `cdm/caracs`.
 
+SCIZ events are the `sciz/events` fetch handler on the event list pages (`View/PJView_Events`,
+`MH_Play/Play_news`, `MH_Play/Play_evenement`, `View/MonsterView`). It reads the event rows in
+place, asks `hook/events` for the entity (`ai_IDPJ` or the current troll, with `as_EventType`'s
+first word as filter), matches by timestamp within 5 s, and swaps type/description while keeping
+MH's originals in memory. The logo button toggles MH/SCIZ display and stores the choice under
+`SCIZ_SHOW_EVENTS` (`false` hides SCIZ).
+
 Limits worth knowing: the name cell grows (PV/PA bars, caracs, icons) and may squeeze its
 neighbours; `cloneNode` drops `addEventListener` listeners (today the name cell only uses inline
 `href`); if MH re-renders a cell that was snapshotted, `original` goes stale and must be re-taken

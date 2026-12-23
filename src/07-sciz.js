@@ -1,9 +1,12 @@
 /** *****************************************************************************
- *  SCIZ: fetch the view data (trolls, bestiaire, treasures, mushrooms, traps,
- *  portals) and merge it into the shared row model. No rendering yet.
+ *  SCIZ: fetch view data (trolls, bestiaire, treasures, mushrooms, traps,
+ *  portals) into the shared row model, and replace MH event rows with SCIZ's
+ *  versions on event pages.
  *******************************************************************************/
 
 const SCIZ_URL = 'https://www.sciz.fr/api';
+const SCIZ_EVENTS_MAX_DELTA = 5000; // ms tolerance when matching an MH event to a SCIZ one
+const SCIZ_SHOW_EVENTS_KEY = 'SCIZ_SHOW_EVENTS';
 
 function scizPost(jwt, path, key, body) {
     return app.http.postJson(`${SCIZ_URL}/${path}`, {
@@ -121,10 +124,174 @@ async function scizPortals(model, jwt) {
     }
 }
 
+/** MH dates are "dd/mm/yyyy hh:mm"; ISO dates are left as-is. */
+function scizEventTime(text) {
+    return Date.parse(String(text ?? '').replace(/(\d+)\/(\d+)/, '$2/$1'));
+}
+
+function scizEventIcon(name, height) {
+    return app.ui.el('div', { style: { textAlign: 'center', display: 'block' } }, [
+        app.ui.el('img', {
+            attr: { src: `https://www.sciz.fr/static/${name}`, alt: 'SCIZ icon' },
+            style: { height: `${height}px` },
+        }),
+    ]);
+}
+
+/** Format a SCIZ event like v1: compact CdM details, linked beings. */
+function scizPrintEvent(event) {
+    let message = String(event.message ?? '')
+        .replace(/^[0-9]{2}\/[0-9]{2}\/[0-9]{4}\s[0-9]{2}h[0-9]{2}:[0-9]{2}/g, '')
+        .replace(/\n\s*\n*/, '<details><p style="padding-left: 10px;">')
+        .replace(/\n\s*\n*/g, '<br/>');
+    if (message.includes('<details>')) {
+        message += "</p><summary><i>Afficher plus d'informations...</i></summary></details>";
+    }
+    const beings = [
+        [event.att_id, event.att_nom],
+        [event.def_id, event.def_nom],
+        [event.mob_id, event.mob_nom],
+        [event.owner_id, event.owner_nom],
+        [event.troll_id, event.troll_nom],
+    ];
+    for (const [beingId, beingNom] of beings) {
+        if (!beingId || !beingNom) continue;
+        const escaped = String(beingNom).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (String(beingId).length > 6) {
+            const name = escaped.replace(/^une?\s/g, '');
+            message = message.replace(
+                new RegExp(`(${name})`, 'gi'),
+                `<b><a href="/mountyhall/View/MonsterView.php?ai_IDPJ=${beingId}" rel="modal:open" class="monstre">$1</a></b>`,
+            );
+        } else {
+            message = message.replace(
+                new RegExp(`(${escaped})`, 'gi'),
+                `<b><a href="javascript:PVT('${beingId}')" class="troll">$1</a></b>`,
+            );
+        }
+    }
+    return message;
+}
+
+function scizEventRows() {
+    const advanced = document.querySelector("[href*='MH_Style_ProfilAvance.css']") !== null;
+    const rows = document.querySelectorAll(advanced ? 'table#events > tbody > tr' : 'tr.mh_tdpage');
+    const events = [];
+    let table = null;
+    for (const row of rows) {
+        if (row.children.length < 3) continue;
+        const time = scizEventTime(row.children[0].innerHTML);
+        if (Number.isNaN(time)) continue;
+        events.push({
+            time,
+            type: row.children[1].innerHTML,
+            desc: row.children[2].innerHTML,
+            scizType: null,
+            scizDesc: null,
+            node: row,
+        });
+        if (!table) table = row.parentNode?.parentNode;
+    }
+    return { events, table };
+}
+
+async function scizEvents(ctx) {
+    if (!app.options.get('sciz', 'events')) return;
+    const jwt = app.options.get('sciz', 'jwt');
+    if (!jwt) {
+        ctx.log.debug('SCIZ : jeton absent, événements non demandés');
+        return;
+    }
+    const { events, table } = scizEventRows();
+    if (events.length === 0) {
+        ctx.log.warn('SCIZ : aucun événement trouvé sur la page');
+        return;
+    }
+
+    const id = ctx.params.get('ai_IDPJ') || String(ctx.numTroll);
+    const start = Math.min(...events.map((event) => event.time)) - SCIZ_EVENTS_MAX_DELTA;
+    const end = Math.max(...events.map((event) => event.time)) + SCIZ_EVENTS_MAX_DELTA;
+    const eventType = ctx.params.get('as_EventType');
+    const filter = eventType ? `/${eventType.split(' ')[0]}` : '';
+    let data;
+    try {
+        data = await app.http.getJson(`${SCIZ_URL}/hook/events/${id}/${start}/${end}${filter}`, {
+            headers: { Authorization: jwt },
+        });
+    } catch (exc) {
+        ctx.log.warn('SCIZ : événements en échec', exc);
+        return;
+    }
+
+    const scizList = data?.events ?? [];
+    if (scizList.length === 0) {
+        ctx.log.debug('SCIZ : aucun événement SCIZ dans la plage demandée');
+        return;
+    }
+
+    let showSciz = app.storage.get(SCIZ_SHOW_EVENTS_KEY) !== false;
+    const applyEvents = (sciz) => {
+        for (const event of events) {
+            event.node.children[1].innerHTML = sciz && event.scizType !== null ? event.scizType : event.type;
+            event.node.children[2].innerHTML = sciz && event.scizDesc !== null ? event.scizDesc : event.desc;
+        }
+    };
+
+    let replaced = 0;
+    for (const scizEvent of scizList) {
+        if (!String(scizEvent.message ?? '').includes(String(id))) continue;
+        const time = scizEventTime(scizEvent.time);
+        let match = -1;
+        let bestDelta = Infinity;
+        for (let index = 0; index < events.length; index++) {
+            if (events[index].scizDesc !== null) continue;
+            const delta = Math.abs(time - events[index].time);
+            if (delta <= SCIZ_EVENTS_MAX_DELTA && delta < bestDelta) {
+                bestDelta = delta;
+                match = index;
+            }
+        }
+        if (match === -1) continue;
+        events[match].scizType = scizEventIcon(scizEvent.icon, 25).outerHTML;
+        events[match].scizDesc = scizPrintEvent(scizEvent);
+        events[match].node.children[1].setAttribute('valign', 'middle');
+        events[match].node.children[2].setAttribute('valign', 'middle');
+        replaced++;
+    }
+
+    if (showSciz) applyEvents(true);
+
+    if (table) {
+        const logo = scizEventIcon('sciz-logo-quarter.png', 50);
+        const img = logo.querySelector('img');
+        img.style.cursor = 'pointer';
+        img.style.opacity = showSciz ? '1' : '0.5';
+        img.addEventListener('click', () => {
+            showSciz = !showSciz;
+            img.style.opacity = showSciz ? '1' : '0.5';
+            applyEvents(showSciz);
+            if (showSciz) app.storage.remove(SCIZ_SHOW_EVENTS_KEY);
+            else app.storage.set(SCIZ_SHOW_EVENTS_KEY, false);
+        });
+        table.parentNode.insertBefore(logo, table.nextSibling);
+    }
+    ctx.log.info(`SCIZ : ${replaced}/${events.length} événement(s) remplacé(s)`);
+}
+
 app.register({
     id: 'sciz',
     group: 'SCIZ',
     handlers: [{
+        id: 'sciz/events',
+        match: (page) => page.is('View/PJView_Events')
+            || page.is('MH_Play/Play_news')
+            || page.is('MH_Play/Play_evenement')
+            || page.is('View/MonsterView'),
+        phase: PHASE.fetch,
+        order: 10,
+        guards: ['troll'],
+        run: scizEvents,
+    }, {
         id: 'sciz/vue',
         match: (page) => page.is('MH_Play/Play_vue'),
         phase: PHASE.fetch,
@@ -168,7 +335,6 @@ app.register({
             label: 'Jeton SCIZ (JWT)',
             scope: 'troll',
         },
-        // shortcut: SCIZ events are not ported yet; wire this option when they are.
         events: {
             type: 'bool',
             label: 'Surcharger les événements',
