@@ -167,6 +167,12 @@ function createPage() {
     return Object.freeze(page);
 }
 
+// Tabler Icons (https://tabler.io/icons): MIT, 24x24 grid, 2px outline stroke.
+// Copy each icon's path `d` data (or a list for multi-path icons) from its icon page SVG.
+const TABLER_ICONS = Object.freeze({
+    script: 'M17 20h-11a3 3 0 0 1 0 -6h11a3 3 0 0 0 0 6h1a3 3 0 0 0 3 -3v-11a2 2 0 0 0 -2 -2h-10a2 2 0 0 0 -2 2v8',
+});
+
 /**
  * UI vocabulary: one element builder plus the view differences worth hiding.
  * Value differences use `pick`; lookup differences use `id`; structural
@@ -177,6 +183,36 @@ const ui = Object.freeze({
 
     pick({ desktop, mobile }) {
         return ui.isDesktop ? desktop : mobile;
+    },
+
+    /** Inline Tabler SVG icon; inherits `currentColor` and takes no CDN request. */
+    icon(name, { size = 24, title } = {}) {
+        const paths = [].concat(TABLER_ICONS[name] ?? []);
+        if (paths.length === 0) return undefined;
+        const svgNs = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(svgNs, 'svg');
+        svg.setAttribute('width', String(size));
+        svg.setAttribute('height', String(size));
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '2');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        if (title) {
+            svg.setAttribute('role', 'img');
+            const titleNode = document.createElementNS(svgNs, 'title');
+            titleNode.textContent = title;
+            svg.append(titleNode);
+        } else {
+            svg.setAttribute('aria-hidden', 'true');
+        }
+        for (const d of paths) {
+            const path = document.createElementNS(svgNs, 'path');
+            path.setAttribute('d', d);
+            svg.append(path);
+        }
+        return svg;
     },
 
     /** Build an element from plain data. `class` may be a string or an array. */

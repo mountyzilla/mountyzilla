@@ -669,6 +669,7 @@ app.ui = {
   isDesktop,                        // computed once per page load
   pick({ desktop, mobile }),        // value-level duality
   el(tag, spec, children = []),     // element construction
+  icon(name, { size, title }),      // inline Tabler SVG from TABLER_ICONS
   id(...ids),                       // first existing id (footer, footer1, footer2)
 };
 ```

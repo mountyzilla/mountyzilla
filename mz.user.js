@@ -210,6 +210,12 @@ function createPage() {
     return Object.freeze(page);
 }
 
+// Tabler Icons (https://tabler.io/icons): MIT, 24x24 grid, 2px outline stroke.
+// Copy each icon's path `d` data (or a list for multi-path icons) from its icon page SVG.
+const TABLER_ICONS = Object.freeze({
+    script: 'M17 20h-11a3 3 0 0 1 0 -6h11a3 3 0 0 0 0 6h1a3 3 0 0 0 3 -3v-11a2 2 0 0 0 -2 -2h-10a2 2 0 0 0 -2 2v8',
+});
+
 /**
  * UI vocabulary: one element builder plus the view differences worth hiding.
  * Value differences use `pick`; lookup differences use `id`; structural
@@ -220,6 +226,36 @@ const ui = Object.freeze({
 
     pick({ desktop, mobile }) {
         return ui.isDesktop ? desktop : mobile;
+    },
+
+    /** Inline Tabler SVG icon; inherits `currentColor` and takes no CDN request. */
+    icon(name, { size = 24, title } = {}) {
+        const paths = [].concat(TABLER_ICONS[name] ?? []);
+        if (paths.length === 0) return undefined;
+        const svgNs = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(svgNs, 'svg');
+        svg.setAttribute('width', String(size));
+        svg.setAttribute('height', String(size));
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '2');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        if (title) {
+            svg.setAttribute('role', 'img');
+            const titleNode = document.createElementNS(svgNs, 'title');
+            titleNode.textContent = title;
+            svg.append(titleNode);
+        } else {
+            svg.setAttribute('aria-hidden', 'true');
+        }
+        for (const d of paths) {
+            const path = document.createElementNS(svgNs, 'path');
+            path.setAttribute('d', d);
+            svg.append(path);
+        }
+        return svg;
     },
 
     /** Build an element from plain data. `class` may be a string or an array. */
@@ -3840,6 +3876,7 @@ app.register({
 const SCIZ_URL = 'https://www.sciz.fr/api';
 const SCIZ_EVENTS_MAX_DELTA = 5000; // ms tolerance when matching an MH event to a SCIZ one
 const SCIZ_SHOW_EVENTS_KEY = 'SCIZ_SHOW_EVENTS';
+const SCIZ_EVENT_STYLE_ID = 'mz-sciz-event-style';
 
 function scizPost(jwt, path, key, body) {
     return app.http.postJson(`${SCIZ_URL}/${path}`, {
@@ -3971,15 +4008,42 @@ function scizEventIcon(name, height) {
     ]);
 }
 
+function scizEventStyle() {
+    if (document.getElementById(SCIZ_EVENT_STYLE_ID)) return;
+    const css = `
+.mz-sciz-details { display: inline; }
+.mz-sciz-details-summary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2px;
+    border-radius: 4px;
+    background: rgba(127, 127, 127, 0.1);
+    color: var(--color-link);
+    cursor: pointer;
+    list-style: none;
+    opacity: 0.65;
+    transition: opacity 0.15s, background-color 0.15s;
+}
+.mz-sciz-details-summary::-webkit-details-marker { display: none; }
+.mz-sciz-details-summary:hover { opacity: 1; background: rgba(127, 127, 127, 0.2); }
+.mz-sciz-details[open] > .mz-sciz-details-summary { opacity: 1; }
+.mz-sciz-details-summary svg { display: block; }
+.mz-sciz-details-body {
+    margin-top: 4px;
+    padding: 6px 8px;
+    border-left: 3px solid rgba(153, 0, 0, 0.5);
+    border-radius: 4px;
+    background: rgba(127, 127, 127, 0.08);
+    line-height: 1.45;
+}`;
+    document.head.append(app.ui.el('style', { attr: { id: SCIZ_EVENT_STYLE_ID }, text: css }));
+}
+
 /** Format a SCIZ event like v1: compact CdM details, linked beings. */
 function scizPrintEvent(event) {
     let message = String(event.message ?? '')
-        .replace(/^[0-9]{2}\/[0-9]{2}\/[0-9]{4}\s[0-9]{2}h[0-9]{2}:[0-9]{2}/g, '')
-        .replace(/\n\s*\n*/, '<details><p style="padding-left: 10px;">')
-        .replace(/\n\s*\n*/g, '<br/>');
-    if (message.includes('<details>')) {
-        message += "</p><summary><i>Afficher plus d'informations...</i></summary></details>";
-    }
+        .replace(/^[0-9]{2}\/[0-9]{2}\/[0-9]{4}\s[0-9]{2}h[0-9]{2}:[0-9]{2}/g, '');
     const beings = [
         [event.att_id, event.att_nom],
         [event.def_id, event.def_nom],
@@ -4003,7 +4067,13 @@ function scizPrintEvent(event) {
             );
         }
     }
-    return message;
+    const separator = message.match(/\n\s*\n*/);
+    if (!separator) return message;
+    const body = message.slice(separator.index + separator[0].length).replace(/\n\s*\n*/g, '<br/>');
+    const icon = app.ui.icon('script', { size: 18 }).outerHTML;
+    return `${message.slice(0, separator.index)}<details class="mz-sciz-details">`
+        + `<summary class="mz-sciz-details-summary" title="Afficher plus d'informations..." aria-label="Afficher plus d'informations...">${icon}</summary>`
+        + `<div class="mz-sciz-details-body">${body}</div></details>`;
 }
 
 function scizEventRows() {
@@ -4061,6 +4131,7 @@ async function scizEvents(ctx) {
         ctx.log.debug('SCIZ : aucun événement SCIZ dans la plage demandée');
         return;
     }
+    scizEventStyle();
 
     let showSciz = app.storage.get(SCIZ_SHOW_EVENTS_KEY) !== false;
     const applyEvents = (sciz) => {
