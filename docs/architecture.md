@@ -634,10 +634,18 @@ the `Mode` sentence (`fondé sur …`) sits under it in `x-small` italic. The le
 estimated PX kill gain (from `v2.<troll>.profil.niveau`, or `? (visitez le profil privé)` without
 a profile), the wound row shows the remaining PV range and CdM timestamp so regeneration can be
 estimated (v1 `mkBlessureTexte`), and `Armure totale` is only shown when neither `armP` nor
-`armM` is available. On `View/MonsterView`, `cdm/monster-view` inserts the same table/footnote
-into a collapsed block before the `h3` (outer `1px solid var(--color-dark)` border and `5px auto`
-margin, header click toggles). It reuses the `cdm` cache when the monster is present; a cache
-miss is fetched but not written back (`shortcut:`).
+`armM` is available. The v1 tactical analysis sits between the CdM table and the `Mode`
+sentence: it reads the troll caracs/talents from the profile snapshot and renders the monster
+and attack rows (perfect dodge, hit, crit, damage, with the view distance for
+`Projectile Magique`), using the popup row classes (`mh_tdpage` / `mh_tdtitre`) and 5px
+padding, leaving the first column clear and lightly shading alternate columns; `Esq. Parfaite`
+and `Critique` are hidden unless at least one displayed row is above 5%. A centered
+80%-width 1px `var(--color-link)` bar separates it from the CdM table above. Without a
+complete profile the extra block is omitted.
+On `View/MonsterView`, `cdm/monster-view` inserts the same table/footnote into a collapsed block
+before the `h3` (outer `1px solid var(--color-dark)` border and `5px auto` margin, header click
+toggles). It reuses the `cdm` cache when the monster is present; a cache miss is fetched but not
+written back (`shortcut:`).
 
 Sending a CdM is the `cdm/send` render handler: it parses competence/talent results
 (`msgEffet`, then `msgDiv`) and bot messages (`messageContent`) into v1's `tabCdM` shape, adds
@@ -645,8 +653,16 @@ the estimated remaining PV row next to the wound row, and POSTs `cdm_json` to
 `cdmdispatcherV2.php`. Competence/talent results follow the per-troll `autoSend` option and
 otherwise insert a button before `termAction`; bot messages keep v1's manual button before
 `bForward` and send `bMsgBot: 1` after requiring a timestamp. A send clears the view's `cdm`
-cache and merge marker so the next view asks for fresh data. Batch fetching (v1's 500-per-request
-button for views with more monsters) is left as a `TODO` in `cdm/caracs`.
+cache and merge marker so the next view asks for fresh data. The view fetch sends at most 500
+unique monsters per request (`CDM_MAX_PER_REQUEST`, deduping `Nvoitdouble`) and shares the merged
+`cdm` cache with v1's `_merge` semantics. When rows remain unprocessed after the response — more
+than 500 monsters, or a cached response that does not cover the current view — a fixed
+`MZ_boutonSuiteCdM` button proposes fetching the remaining batches (`Cliquer ici pour demander
+les CdMs des N monstres restants`). Clicking it clears the merge marker and fetches up to 500
+remaining rows at a time, showing `en cours X/N` and removing itself once every current row is
+covered; Shift-Click dismisses it without fetching. This is v1's induced cache-update discovery:
+anyone who sees a view not covered by the shared cache gets the proposal to fill the missing
+monsters.
 
 SCIZ events are the `sciz/events` fetch handler on the event list pages (`View/PJView_Events`,
 `MH_Play/Play_news`, `MH_Play/Play_evenement`, `View/MonsterView`). It reads the event rows in

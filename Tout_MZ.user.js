@@ -6707,7 +6707,7 @@ class MZ_cSCIZ {
 
     static _printPortal(p) {
         let html_nom = `<a href="javascript:PVT(${p.owner_id})" class="troll">${p.owner_nom}</a>`;
-        let res = `Portail de Téléportaion de ${html_nom} vers X = ${p.pos_x_dst} | Y = ${p.pos_y_dst} | N = ${p.pos_n_dst}`;
+        let res = `Portail de Téléportation de ${html_nom} vers X = ${p.pos_x_dst} | Y = ${p.pos_y_dst} | N = ${p.pos_n_dst}`;
         return res;
     }
 

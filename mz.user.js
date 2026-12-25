@@ -3186,7 +3186,459 @@ function vueCdmModeText(cdm) {
     }
 }
 
-function vueMonsterPopupBody(cdm) {
+/** v1 `arrayTalents`: the stored snapshot's talents, keyed like `getTalent`. */
+function tactiqueTalents(profile) {
+    const store = {};
+    for (const [nom, levels] of Object.entries(profile?.talents ?? {})) {
+        if (!Array.isArray(levels) || levels.length < 2) continue;
+        const code = PROFIL_TALENT_CODES[profilEpure(nom)] ?? nom;
+        const max = levels.length - 1;
+        if (PROFIL_TALENT_LEVEL_CODES.has(code)) {
+            for (let level = 1; level <= max; level++) store[code + level] = Number(levels[level]) || 0;
+        } else {
+            store[code] = Number(levels[max]) || 0;
+        }
+    }
+    return store;
+}
+
+function tactiqueTalent(talents, nom, level) {
+    const code = PROFIL_TALENT_CODES[profilEpure(nom)] ?? nom;
+    const key = level === undefined ? code : `${code}${level}`;
+    return Number(talents[key]) || 0;
+}
+
+/** Troll caracs and talents the tactical analysis reads, from the profile snapshot. */
+function tactiqueProfile() {
+    let profile;
+    try { profile = app.storage.troll.get('profil'); } catch { return undefined; }
+    const c = profile?.caracs;
+    if (!c) return undefined;
+    const num = (value) => Number.parseInt(value, 10);
+    const caracs = {
+        att: num(c.attaque),
+        reg: num(c.regeneration),
+        attBmp: num(c.attaqueBmp),
+        attBmm: num(c.attaqueBmm),
+        mm: num(c.mm),
+        deg: num(c.degats),
+        degBmp: num(c.degatsBmp),
+        degBmm: num(c.degatsBmm),
+        vue: num(c.vue),
+        pvBase: num(c.pvBase),
+        // v1 `esquive.nbattaques`: current-turn attacks already dodged.
+        esq: Math.max(num(c.esquive), 10) - num(c.esquiveTour ?? 0),
+        esqBonus: num(c.esquiveBmp) + num(c.esquiveBmm),
+        arm: num(c.armure),
+        armBmp: num(c.armureBmp),
+        armBmm: num(c.armureBmm),
+        vueBonus: num(c.vueBmp) + num(c.vueBmm),
+    };
+    const required = ['att', 'reg', 'attBmp', 'attBmm', 'mm', 'deg', 'degBmp', 'degBmm',
+        'vue', 'pvBase', 'esq', 'esqBonus', 'arm', 'armBmp', 'armBmm', 'vueBonus'];
+    if (!required.every((key) => Number.isFinite(caracs[key]))) return undefined;
+    return { caracs, talents: tactiqueTalents(profile) };
+}
+
+/* v1 dice probability helpers, memoized like its cnp/coef_np caches. */
+const TACTIQUE_CNP = [];
+const TACTIQUE_COEFF = [];
+
+function tactiqueCnp(n, k) {
+    if (TACTIQUE_CNP[n]?.[k] != null) return TACTIQUE_CNP[n][k];
+    if (!TACTIQUE_CNP[n]) TACTIQUE_CNP[n] = [];
+    if (k === 0) {
+        TACTIQUE_CNP[n][0] = 1;
+        return 1;
+    }
+    const result = tactiqueCnp(n - 1, k - 1) * n / k;
+    TACTIQUE_CNP[n][k] = result;
+    return result;
+}
+
+function tactiqueCoeff(n, p) {
+    if (n === 0 && p === 0) return 1;
+    if (p > n * 3.5) p = 7 * n - p;
+    if (TACTIQUE_COEFF[n]?.[p] != null) return TACTIQUE_COEFF[n][p];
+    if (!TACTIQUE_COEFF[n]) TACTIQUE_COEFF[n] = [];
+    const kmax = Math.floor((p - n) / 6);
+    let x = 0;
+    for (let k = 0; k <= kmax; k++) {
+        x += (1 - 2 * (k % 2)) * tactiqueCnp(n, k) * tactiqueCnp(p - 6 * k - 1, n - 1);
+    }
+    TACTIQUE_COEFF[n][p] = x;
+    return x;
+}
+
+function tactiqueChanceEsquiveParfaite(a, d, ba = 0, bd = 0) {
+    let win = 0;
+    let los = 0;
+    for (let dd = d; dd <= 6 * d; dd++) {
+        const cd = tactiqueCoeff(d, dd);
+        for (let aa = a; aa <= 6 * a; aa++) {
+            if (2 * Math.max(aa + ba, 0) < Math.max(dd + bd, 0)) win += cd * tactiqueCoeff(a, aa);
+            else los += cd * tactiqueCoeff(a, aa);
+        }
+    }
+    return Math.round(100 * win / (win + los));
+}
+
+function tactiqueChanceTouche(a, d, ba = 0, bd = 0) {
+    let win = 0;
+    let los = 0;
+    if (a + ba > 6 * d + bd) return 100;
+    if (6 * a + ba < d + bd) return 0;
+    for (let dd = d; dd <= 6 * d; dd++) {
+        const cd = tactiqueCoeff(d, dd);
+        for (let aa = a; aa <= 6 * a; aa++) {
+            if (Math.max(aa + ba, 0) > Math.max(dd + bd, 0)) win += cd * tactiqueCoeff(a, aa);
+            else los += cd * tactiqueCoeff(a, aa);
+        }
+    }
+    return Math.round(100 * win / (win + los));
+}
+
+function tactiqueChanceCritique(a, d, ba = 0, bd = 0) {
+    let win = 0;
+    let los = 0;
+    if (a + ba > 2 * (6 * d + bd)) return 100;
+    if (6 * a + ba < 2 * (d + bd)) return 0;
+    for (let dd = d; dd <= 6 * d; dd++) {
+        const cd = tactiqueCoeff(d, dd);
+        for (let aa = a; aa <= 6 * a; aa++) {
+            if (Math.max(aa + ba, 0) > 2 * Math.max(dd + bd, 0)) win += cd * tactiqueCoeff(a, aa);
+            else los += cd * tactiqueCoeff(a, aa);
+        }
+    }
+    return Math.round(100 * win / (win + los));
+}
+
+/**
+ * v1 `analyseTactique`: one row per troll attack plus the monster's, sorted by
+ * damage, as [label, perfect dodge, hit, crit, damage, dodge mod, armour mod, mastery].
+ */
+function tactiqueAttaques(cdm, caracs, talents, nom, dist) {
+    try {
+        const { att, reg, attBmp, attBmm, mm, deg, degBmp, degBmm, vue, pvBase,
+            esq, esqBonus, arm, armBmp, armBmm, vueBonus } = caracs;
+        let modEsq = '';
+        let modArm = '';
+        let modMag = '';
+        let noDamageReduction = false;
+        let esqM = 0;
+        let attM = 0;
+        let armMMag = 0;
+        let armMPhy = 0;
+        let armMTot = 0;
+        let degM = 0;
+        let coeffSeuil = 0.95;
+
+        if (cdm.esq) {
+            if (cdm.esq.min != null && cdm.esq.max != null) {
+                esqM = Math.ceil((cdm.esq.min + cdm.esq.max) / 2);
+            } else if (cdm.esq.max != null) {
+                esqM = cdm.esq.max;
+                modEsq = '<';
+                modArm = '<';
+                modMag = '<';
+            }
+        }
+        if (cdm.att) {
+            if (cdm.att.min != null && cdm.att.max != null) {
+                attM = Math.ceil((cdm.att.min + cdm.att.max) / 2);
+            } else if (cdm.att.max != null) {
+                attM = cdm.att.max;
+            }
+        }
+        if (cdm.armM) {
+            if (cdm.armM.min != null && cdm.armM.max != null) {
+                armMMag = Math.ceil((cdm.armM.min + cdm.armM.max) / 2);
+            } else if (cdm.armM.max != null) {
+                armMMag = cdm.armM.max;
+                modArm = '<';
+            }
+            if (cdm.armP) {
+                if (cdm.armP.min != null && cdm.armP.max != null) {
+                    armMPhy = Math.ceil((cdm.armP.min + cdm.armP.max) / 2);
+                } else if (cdm.armP.max != null) {
+                    armMPhy = cdm.armP.max;
+                    modArm = '<';
+                }
+                armMTot = armMMag + armMPhy;
+            } else {
+                armMTot = armMMag;
+            }
+        } else if (cdm.arm) {
+            if (cdm.arm.min != null && cdm.arm.max != null) {
+                armMTot = Math.ceil((cdm.arm.min + cdm.arm.max) / 2);
+                armMMag = armMTot; // worst case
+            } else if (cdm.arm.max != null) {
+                armMTot = cdm.arm.max;
+                armMMag = armMTot;
+                modArm = '<';
+            }
+        }
+        if (cdm.deg) {
+            if (cdm.deg.min != null && cdm.deg.max != null) {
+                degM = Math.ceil((cdm.deg.min + cdm.deg.max) / 2);
+            } else if (cdm.deg.max != null) {
+                degM = cdm.deg.max;
+            }
+        }
+        if (cdm.RM) {
+            if (cdm.RM.min != null && cdm.RM.max != null) {
+                const rmM = Math.ceil((cdm.RM.min + cdm.RM.max) / 2);
+                const v = rmM / mm;
+                const seuil = rmM < mm
+                    ? Math.max(10, Math.floor(v * 50))
+                    : Math.min(90, Math.floor(100 - 50 / v));
+                coeffSeuil = (200 - seuil) / 200;
+            }
+            modMag = '<';
+            noDamageReduction = true;
+        }
+
+        const attacks = [];
+        let esqParf = tactiqueChanceEsquiveParfaite(att, esqM, attBmp + attBmm, 0);
+        let touche = tactiqueChanceTouche(att, esqM, attBmp + attBmm, 0);
+        let crit = tactiqueChanceCritique(att, esqM, attBmp + attBmm, 0);
+        let degats = ((touche - crit) * Math.max(deg * 2 + degBmp + degBmm - armMTot, 1)
+            + crit * Math.max(Math.floor(deg * 1.5) * 2 + degBmp + degBmm - armMTot, 1)) / 100;
+        attacks.push(['Attaque normale', esqParf, touche, crit, degats, modEsq, modArm, 100]);
+
+        let pour = tactiqueTalent(talents, 'Vampirisme');
+        if (pour > 0) {
+            esqParf = Math.round(tactiqueChanceEsquiveParfaite(Math.floor(deg * 2 / 3), esqM, attBmm, 0) * pour / 100);
+            touche = Math.round(tactiqueChanceTouche(Math.floor(deg * 2 / 3), esqM, attBmm, 0) * pour / 100);
+            crit = Math.round(tactiqueChanceCritique(Math.floor(deg * 2 / 3), esqM, attBmm, 0) * pour / 100);
+            degats = Math.round(coeffSeuil * ((touche - crit) * Math.max(deg * 2 + degBmm, 1)
+                + crit * Math.max(Math.floor(deg * 1.5) * 2 + degBmm - armMMag, 1))) / 100;
+            attacks.push(['Vampirisme', esqParf, touche, crit, degats, modEsq, modMag, pour]);
+        }
+        pour = tactiqueTalent(talents, 'Siphon des âmes');
+        if (pour > 0) {
+            esqParf = Math.round(tactiqueChanceEsquiveParfaite(att, esqM, attBmm, 0) * pour / 100);
+            touche = Math.round(tactiqueChanceTouche(att, esqM, attBmm, 0) * pour / 100);
+            crit = Math.round(tactiqueChanceCritique(att, esqM, attBmm, 0) * pour / 100);
+            degats = ((touche - crit) * Math.max(reg * 2 + degBmm, 1)
+                + crit * Math.max(Math.floor(reg * 1.5) * 2 + degBmm - armMMag, 1)) / 100;
+            attacks.push(['Siphon des âmes', esqParf, touche, crit, degats, modEsq, modMag, pour]);
+        }
+        pour = tactiqueTalent(talents, 'Botte Secrète');
+        if (pour > 0) {
+            const attackDice = Math.floor(2 * att / 3);
+            const bonus = Math.floor((attBmp + attBmm) / 2);
+            esqParf = Math.round(tactiqueChanceEsquiveParfaite(attackDice, esqM, bonus, 0) * pour / 100);
+            touche = Math.round(tactiqueChanceTouche(attackDice, esqM, bonus, 0) * pour / 100);
+            crit = Math.round(tactiqueChanceCritique(attackDice, esqM, bonus, 0) * pour / 100);
+            degats = Math.round((touche - crit) * Math.max(Math.floor(deg / 2) * 2 + Math.floor((degBmp + degBmm) / 2) - Math.floor(armMTot / 2), 1)
+                + crit * Math.max(Math.floor(deg * 1.5 / 2) * 2 + Math.floor((degBmp + degBmm) / 2) - Math.floor(armMTot / 2), 1)) / 100;
+            attacks.push(['Botte Secrète', esqParf, touche, crit, degats, modEsq, modArm, pour]);
+        }
+        pour = tactiqueTalent(talents, 'Rafale Psychique');
+        if (pour > 0) {
+            esqParf = 0;
+            touche = Math.round(100 * pour / 100);
+            crit = 0;
+            degats = Math.round(coeffSeuil * ((touche - crit) * Math.max(deg * 2 + degBmm, 1)
+                + crit * Math.max(Math.floor(deg * 1.5) * 2 + degBmm - armMMag, 1))) / 100;
+            attacks.push(['Rafale Psychique', esqParf, touche, crit, degats, '', noDamageReduction ? modMag : '', pour]);
+        }
+        pour = tactiqueTalent(talents, 'Explosion');
+        if (pour > 0) {
+            esqParf = 0;
+            touche = Math.round(100 * pour / 100);
+            crit = 0;
+            degats = Math.round(coeffSeuil * ((touche - crit) * Math.max(Math.floor(1 + deg / 2 + pvBase / 20) * 2, 1)
+                + crit * Math.max(Math.floor(Math.floor(1 + deg / 2 + pvBase / 20) * 1.5) * 2, 1))) / 100;
+            attacks.push(['Explosion', esqParf, touche, crit, degats, '', noDamageReduction ? modMag : '', pour]);
+        }
+        pour = tactiqueTalent(talents, 'Projectile Magique');
+        if (pour > 0) {
+            esqParf = Math.round(tactiqueChanceEsquiveParfaite(vue, esqM, attBmm, 0) * pour / 100);
+            touche = Math.round(tactiqueChanceTouche(vue, esqM, attBmm, 0) * pour / 100);
+            crit = Math.round(tactiqueChanceCritique(vue, esqM, attBmm, 0) * pour / 100);
+            degats = Math.round(coeffSeuil * ((touche - crit) * Math.max(Math.floor(vue / 2) * 2 + degBmm, 1)
+                + crit * Math.max(Math.floor(Math.floor(vue / 2) * 1.5) * 2 + degBmm - armMMag, 1))) / 100;
+            if (dist !== undefined) {
+                const portee = talentPortee(vue + vueBonus);
+                if (dist <= portee) degats = Math.round((degats + 2 * (portee - dist)) * 100) / 100;
+                else degats = `${degats} (plus bonus de portée)`;
+            } else {
+                degats = `${degats} (plus bonus de portée)`;
+            }
+            attacks.push(['Projectile Magique', esqParf, touche, crit, degats, modEsq, modMag, pour]);
+        }
+        pour = tactiqueTalent(talents, 'Frénésie');
+        if (pour > 0) {
+            esqParf = Math.round(tactiqueChanceEsquiveParfaite(att, esqM, attBmm + attBmp, 0) * pour / 100);
+            touche = Math.round(tactiqueChanceTouche(att, esqM, attBmm + attBmp, 0) * pour / 100);
+            crit = Math.round(tactiqueChanceCritique(att, esqM, attBmm + attBmp, 0) * pour / 100);
+            degats = Math.round((touche - crit) * 2 * Math.max(deg * 2 + degBmp + degBmm - armMTot, 1)
+                + crit * 2 * Math.max(Math.floor(deg * 1.5) * 2 + degBmm + degBmp - armMTot, 1)) / 100;
+            attacks.push(['Frénésie', esqParf, touche, crit, degats, modEsq, modArm, pour]);
+        }
+        pour = tactiqueTalent(talents, 'Charger');
+        if (pour > 0) {
+            esqParf = Math.round(tactiqueChanceEsquiveParfaite(att, esqM, attBmm + attBmp, 0) * pour / 100);
+            touche = Math.round(tactiqueChanceTouche(att, esqM, attBmm + attBmp, 0) * pour / 100);
+            crit = Math.round(tactiqueChanceCritique(att, esqM, attBmm + attBmp, 0) * pour / 100);
+            degats = Math.round((touche - crit) * Math.max(deg * 2 + degBmp + degBmm - armMTot, 1)
+                + crit * Math.max(Math.floor(deg * 1.5) * 2 + degBmm + degBmp - armMTot, 1)) / 100;
+            attacks.push(['Charger', esqParf, touche, crit, degats, modEsq, modArm, pour]);
+        }
+        pour = tactiqueTalent(talents, 'Griffe du Sorcier');
+        if (pour > 0) {
+            esqParf = Math.round(tactiqueChanceEsquiveParfaite(att, esqM, attBmm, 0) * pour / 100);
+            touche = Math.round(tactiqueChanceTouche(att, esqM, attBmm, 0) * pour / 100);
+            crit = Math.round(tactiqueChanceCritique(att, esqM, attBmm, 0) * pour / 100);
+            degats = Math.round(coeffSeuil * ((touche - crit) * Math.max(Math.floor(deg / 2) * 2 + degBmm, 1)
+                + crit * Math.max(Math.floor(Math.floor(deg / 2) * 1.5) * 2 + degBmm, 1))) / 100;
+            attacks.push(['Griffe du Sorcier', esqParf, touche, crit, degats, modEsq, modMag, pour]);
+        }
+        pour = tactiqueTalent(talents, 'Attaque Précise', 1);
+        if (pour > 0) {
+            esqParf = 0;
+            touche = 0;
+            crit = 0;
+            degats = 0;
+            let oldPour = 0;
+            for (let niveau = 5; niveau > 0; niveau--) {
+                pour = tactiqueTalent(talents, 'Attaque Précise', niveau);
+                if (pour <= oldPour) continue;
+                const dice = Math.min(att + 3 * niveau, Math.floor(att * 1.5));
+                const esqNiveau = tactiqueChanceEsquiveParfaite(dice, esqM, attBmm + attBmp, 0) * (pour - oldPour) / 100;
+                const toucheNiveau = tactiqueChanceTouche(dice, esqM, attBmm + attBmp, 0) * (pour - oldPour) / 100;
+                const critNiveau = tactiqueChanceCritique(dice, esqM, attBmm + attBmp, 0) * (pour - oldPour) / 100;
+                esqParf += esqNiveau;
+                touche += toucheNiveau;
+                crit += critNiveau;
+                degats += ((toucheNiveau - critNiveau) * Math.max(deg * 2 + degBmp + degBmm - armMTot, 1)
+                    + critNiveau * Math.max(Math.floor(deg * 1.5) * 2 + degBmm + degBmp - armMTot, 1)) / 100;
+                oldPour = pour;
+            }
+            attacks.push(['Attaque Précise', esqParf, Math.round(touche * 100) / 100,
+                Math.round(crit * 100) / 100, Math.round(degats * 100) / 100, modEsq, modArm, 100]);
+        }
+        pour = tactiqueTalent(talents, 'Coup de Butoir', 1);
+        if (pour > 0) {
+            esqParf = 0;
+            touche = 0;
+            crit = 0;
+            degats = 0;
+            let oldPour = 0;
+            for (let niveau = 5; niveau > 0; niveau--) {
+                pour = tactiqueTalent(talents, 'Coup de Butoir', niveau);
+                if (pour <= oldPour) continue;
+                const esqNiveau = tactiqueChanceEsquiveParfaite(att, esqM, attBmm + attBmp, 0) * (pour - oldPour) / 100;
+                const toucheNiveau = tactiqueChanceTouche(att, esqM, attBmm + attBmp, 0) * (pour - oldPour) / 100;
+                const critNiveau = tactiqueChanceCritique(att, esqM, attBmm + attBmp, 0) * (pour - oldPour) / 100;
+                esqParf += esqNiveau;
+                touche += toucheNiveau;
+                crit += critNiveau;
+                const dice = Math.min(Math.floor(deg * 1.5), deg + 3 * niveau);
+                degats += ((toucheNiveau - critNiveau) * Math.max(dice * 2 + degBmp + degBmm - armMTot, 1)
+                    + critNiveau * Math.max(Math.floor(dice * 1.5) * 2 + degBmm + degBmp - armMTot, 1)) / 100;
+                oldPour = pour;
+            }
+            attacks.push(['Coup de Butoir', esqParf, Math.round(touche * 100) / 100,
+                Math.round(crit * 100) / 100, Math.round(degats * 100) / 100, modEsq, modArm, 100]);
+        }
+
+        attacks.sort((a, b) => {
+            const diff = Number.parseInt(100 * b[4], 10) - Number.parseInt(100 * a[4], 10);
+            return diff || Number.parseInt(b[1], 10) - Number.parseInt(a[1], 10);
+        });
+        if (!String(nom ?? '').toLowerCase().includes('mégacéphale')) {
+            esqParf = Math.round(tactiqueChanceEsquiveParfaite(attM, esq, 0, esqBonus));
+            touche = Math.round(tactiqueChanceTouche(attM, esq, 0, esqBonus));
+            crit = Math.round(tactiqueChanceCritique(attM, esq, 0, esqBonus));
+        } else {
+            esqParf = 0;
+            touche = 100;
+            crit = 0;
+        }
+        degats = Math.round((touche - crit) * Math.max(Math.floor(degM) * 2 - arm, 1)
+            + crit * Math.max(Math.floor(Math.floor(degM) * 1.5) * 2 - arm * 2 - armBmm - armBmp, 1)) / 100;
+        attacks.unshift(['Monstre', Math.round(esqParf * 100) / 100, Math.round(touche * 100) / 100,
+            Math.round(crit * 100) / 100, Math.round(degats * 100) / 100, modEsq, modArm, 100]);
+        return attacks;
+    } catch (exc) {
+        app.log.warn(`Analyse tactique : échec pour le monstre ${cdm?.id ?? '?'}`, exc);
+        return null;
+    }
+}
+
+function tactiqueText(modifier, value) {
+    return value == 0 ? '0' : `${modifier}${value}`;
+}
+
+function vueTactiqueTable(attacks) {
+    const mobile = !app.ui.isDesktop;
+    const rows = [];
+    let hidden = false;
+    for (let i = 0; i < attacks.length; i++) {
+        const a = attacks[i];
+        if (a[1] == a[7] && i > 0) {
+            hidden = true;
+            continue;
+        }
+        const style = i === 1 && a[4] > 0 ? { bold: true }
+            : i === 0 ? { italic: true, boldLast: true }
+                : { boldLast: true };
+        rows.push({ a, style });
+    }
+    if (hidden) rows.push({ a: ['Autres attaques', 100, 0, 0, 0, '', '', 100], style: {} });
+
+    const showEsq = rows.some(({ a }) => Number(a[1]) > 5);
+    const showCrit = rows.some(({ a }) => Number(a[3]) > 5);
+    const columns = [
+        { title: 'Attaque', value: (a) => a[0] },
+        ...(showEsq ? [{ title: 'Esq. Parfaite', value: (a) => `${tactiqueText(a[5], a[1])}%` }] : []),
+        { title: 'Touché', value: (a) => `${tactiqueText(a[5], a[2])}%` },
+        ...(showCrit ? [{ title: 'Critique', value: (a) => `${tactiqueText(a[5], a[3])}%` }] : []),
+        { title: 'Dégâts', value: (a) => tactiqueText(a[6], a[4]), damage: true },
+    ];
+    const table = app.ui.el('table', {
+        style: { width: '100%', borderCollapse: 'collapse', fontSize: 'smaller', lineHeight: '0.8' },
+    });
+    const cell = (text, index, bold = false, italic = false) => app.ui.el('td', {
+        class: index === 0 ? 'mh_tdtitre' : 'mh_tdpage',
+        text: String(text),
+        style: {
+            padding: '5px',
+            overflowWrap: 'anywhere',
+            ...(index === 0 && mobile ? { backgroundColor: 'rgb(241, 241, 241)' } : {}),
+            ...(index % 2 === 1 ? { backgroundColor: 'rgba(0, 0, 0, 0.06)' } : {}),
+            ...(bold ? { fontWeight: 'bold' } : {}),
+            ...(italic ? { fontStyle: 'italic' } : {}),
+        },
+    });
+    const addRow = ({ a, style = {} } = {}) => {
+        table.append(app.ui.el('tr', { class: 'mh_tdpage' }, columns.map((column, index) => cell(
+            a ? column.value(a) : column.title,
+            index,
+            a ? style.bold || (style.boldLast && column.damage) : true,
+            a ? style.italic : false,
+        ))));
+    };
+    addRow();
+    for (const entry of rows) addRow(entry);
+    return table;
+}
+
+/** Tactical analysis block for the shared CdM popup; empty when profile/caracs are missing. */
+function vueTactiqueNodes(cdm, row) {
+    const profile = tactiqueProfile();
+    if (!profile) return [];
+    const nom = row?.base?.nom ?? '';
+    const dist = row ? scizDistance(row.base)?.dist : undefined;
+    const attacks = tactiqueAttaques(cdm, profile.caracs, profile.talents, nom, dist);
+    if (!attacks || attacks.length === 0) return [];
+    return [vueTactiqueTable(attacks)];
+}
+
+function vueMonsterPopupBody(cdm, row) {
     const rows = [
         vueCdmRow('Niveau', vueNiveauText(cdm)),
         vueCdmRow('Famille', cdm.fam),
@@ -3209,6 +3661,20 @@ function vueMonsterPopupBody(cdm) {
     const nodes = [
         app.ui.el('table', { style: { width: '100%', borderCollapse: 'collapse', fontSize: 'smaller', lineHeight: '0.8' } }, rows),
     ];
+    const tactique = vueTactiqueNodes(cdm, row);
+    if (tactique.length > 0) {
+        nodes.push(
+            app.ui.el('div', {
+                style: {
+                    height: '1px',
+                    width: '80%',
+                    margin: '1px auto 1px',
+                    backgroundColor: 'var(--color-link)',
+                },
+            }),
+            ...tactique,
+        );
+    }
     const modeText = vueCdmModeText(cdm);
     if (modeText) {
         nodes.push(app.ui.el('div', {
@@ -3299,7 +3765,7 @@ function vueToggleMonsterPopup(row) {
     if (vuePopupToggled(key)) return;
     const cdm = row.enrich.cdm;
     if (!cdm) return;
-    vueShowPopup(key, `CdM de ${row.base.nom} (N° ${row.id})`, vueMonsterPopupBody(cdm));
+    vueShowPopup(key, `CdM de ${row.base.nom} (N° ${row.id})`, vueMonsterPopupBody(cdm, row));
 }
 
 function vueRenderMonsterLevel(row) {
@@ -3455,6 +3921,7 @@ app.register({
 
 const CDM_URL = 'https://mz.mh.raistlin.fr/mz/getCaracMonstre.php';
 const CDM_SEND_URL = 'https://mz.mh.raistlin.fr/mz/cdmdispatcherV2.php';
+const CDM_MAX_PER_REQUEST = 500;
 
 /** Merge a CDM response into the cached one: fresh entries win, metadata goes last. */
 function cdmMerge(newData, cacheData) {
@@ -3472,6 +3939,84 @@ function cdmMerge(newData, cacheData) {
 
 /** Gowaps and hidden monsters have no CdM entry, like v1's `nivMZ_no`. */
 const CDM_SKIPPED = /^[^\[]*(Gowap|Flou)/i;
+
+/** Unique monsters in view order; duplicates (Nvoitdouble) are requested once. */
+function cdmUniqueMonsters(monsters) {
+    const seen = new Set();
+    const unique = [];
+    for (const row of monsters) {
+        if (seen.has(row.id)) continue;
+        seen.add(row.id);
+        unique.push(row);
+    }
+    return unique;
+}
+
+/** Fetch one CDM batch, sharing the merged session cache with v1's `_merge` semantics. */
+async function cdmRequest(rows) {
+    const seen = new Set();
+    const request = [];
+    for (const [index, row] of rows.entries()) {
+        if (seen.has(row.id)) continue;
+        seen.add(row.id);
+        request.push({ index, id: row.id, nom: row.base.nom });
+    }
+    return app.http.postJson(CDM_URL, {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `l=${JSON.stringify(request)}`,
+        cache: { store: app.cache, key: 'cdm', ttlMinutes: 5, merge: cdmMerge },
+    });
+}
+
+/** Apply matching fiches to every view row; returns the newly processed unique ids. */
+function cdmApplyFiches(model, monsters, unique, processed, data) {
+    const fiches = new Map();
+    for (const fiche of Array.isArray(data) ? data : []) {
+        if ('id' in fiche) fiches.set(Number(fiche.id), fiche);
+    }
+    let newly = 0;
+    for (const row of unique) {
+        if (!fiches.has(Number(row.id))) continue;
+        if (processed.has(row.id)) continue;
+        processed.add(row.id);
+        newly++;
+    }
+    for (const row of monsters) {
+        const fiche = fiches.get(Number(row.id));
+        if (fiche) row.enrich.cdm = fiche;
+    }
+    vueRenderMonsters(model);
+    vueExpose(model);
+    return newly;
+}
+
+function cdmSetNextButton(button, lines) {
+    button.replaceChildren(...lines.flatMap((line, index) => (index > 0 ? [app.ui.el('br'), line] : [line])));
+}
+
+function cdmNextButton() {
+    const existing = document.getElementById('MZ_boutonSuiteCdM');
+    if (existing) return existing;
+    const button = app.ui.el('div', {
+        attr: { id: 'MZ_boutonSuiteCdM' },
+        style: {
+            position: 'fixed',
+            border: '1px solid black',
+            bottom: app.ui.pick({ desktop: '10px', mobile: '55px' }),
+            right: app.ui.pick({ desktop: '10px', mobile: '5px' }),
+            fontSize: app.ui.pick({ desktop: 'large', mobile: 'small' }),
+            padding: '5px',
+            backgroundImage: 'url("/mountyhall/MH_Packs/packMH_parchemin/fond/fond2.jpg")',
+            color: 'black',
+            borderRadius: '10px',
+            cursor: 'pointer',
+            zIndex: '500',
+        },
+    });
+    button.title = 'Shift-Click pour faire disparaitre ce bouton sans demander les CdMs';
+    document.body.append(button);
+    return button;
+}
 
 /** Monster name and id from MonsterView's title, with v1's dead-monster fallback. */
 function cdmMonsterTitle() {
@@ -3541,7 +4086,7 @@ async function cdmMonsterView(ctx) {
         ctx.log.warn("CdM : point d'insertion introuvable");
         return;
     }
-    const body = app.ui.el('div', { style: { display: 'none' } }, vueMonsterPopupBody(fiche));
+    const body = app.ui.el('div', { style: { display: 'none' } }, vueMonsterPopupBody(fiche, { base: { nom } }));
     const block = app.ui.el('div', {
         attr: { id: 'mz-cdm-monster' },
         class: 'mh_tdpage',
@@ -3835,31 +4380,62 @@ app.register({
                 return;
             }
 
-            // TODO: batch requests like v1 (`MZ_boutonSuiteCdM`, max 500 per request,
-            // and a button to ask for the remaining monsters' CdMs).
-            const seen = new Set();
-            const request = [];
-            for (const [index, row] of monsters.entries()) {
-                if (seen.has(row.id)) continue; // duplicates (Nvoitdouble)
-                seen.add(row.id);
-                request.push({ index, id: row.id, nom: row.base.nom });
+            const unique = cdmUniqueMonsters(monsters);
+            const total = unique.length;
+            const processed = new Set();
+            const remaining = () => unique.filter((row) => !processed.has(row.id));
+            const data = await cdmRequest(unique.slice(0, CDM_MAX_PER_REQUEST));
+            const matched = cdmApplyFiches(model, monsters, unique, processed, data);
+            let rest = remaining();
+            if (rest.length === 0) {
+                ctx.log.info(`CdM : ${processed.size}/${total} fiche(s) associée(s)`);
+                return;
             }
-            const data = await app.http.postJson(CDM_URL, {
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: `l=${JSON.stringify(request)}`,
-                cache: { store: app.cache, key: 'cdm', ttlMinutes: 5, merge: cdmMerge },
-            });
-
-            const fiches = new Map();
-            for (const fiche of data) if ('id' in fiche) fiches.set(fiche.id, fiche);
-            let found = 0;
-            for (const row of monsters) {
-                row.enrich.cdm = fiches.get(row.id) ?? null;
-                if (row.enrich.cdm !== null) found++;
-            }
-            ctx.log.info(`CdM : ${found}/${monsters.length} fiche(s) associée(s)`);
-            vueRenderMonsters(model);
-            vueExpose(model);
+            ctx.log.info(`CdM : ${processed.size}/${total} fiche(s) associée(s), ${rest.length} restante(s)`);
+            const button = cdmNextButton();
+            const requestNext = async (event) => {
+                if (event?.shiftKey) {
+                    button.remove();
+                    return;
+                }
+                button.style.cursor = '';
+                button.onclick = (evt) => { if (evt?.shiftKey) button.remove(); };
+                try {
+                    while (remaining().length > 0) {
+                        const pending = remaining();
+                        cdmSetNextButton(button, [`en cours ${processed.size}/${total}`]);
+                        app.cache.remove('cdm_merge');
+                        const before = processed.size;
+                        const nextData = await cdmRequest(pending.slice(0, CDM_MAX_PER_REQUEST));
+                        cdmApplyFiches(model, monsters, unique, processed, nextData);
+                        if (processed.size === before) {
+                            ctx.log.warn(`CdM : aucun résultat pour ${pending.slice(0, CDM_MAX_PER_REQUEST).length} monstre(s)`);
+                            break;
+                        }
+                    }
+                } catch (exc) {
+                    ctx.log.warn('CdM : récupération des CdM restantes impossible', exc);
+                }
+                rest = remaining();
+                if (rest.length === 0) {
+                    button.remove();
+                    ctx.log.info(`CdM : ${processed.size}/${total} fiche(s) associée(s)`);
+                    return;
+                }
+                cdmSetNextButton(button, [
+                    `${processed.size} CdM(s) récupérées`,
+                    'Cliquer ici pour demander les CdMs',
+                    `des ${rest.length} monstres restants`,
+                ]);
+                button.style.cursor = 'pointer';
+                button.onclick = requestNext;
+            };
+            cdmSetNextButton(button, [
+                `${matched} CdM(s) récupérées`,
+                'Cliquer ici pour demander les CdMs',
+                `des ${rest.length} monstres restants`,
+            ]);
+            button.onclick = requestNext;
         },
     }, {
         id: 'cdm/monster-view',
@@ -4265,20 +4841,18 @@ function scizDetectHiddenLabel(row, cell) {
 
 function scizPrintTreasure(tresor, row) {
     const nom = tresor.nom ?? row.base.nom ?? '';
-    const nodes = [String(nom)];
-    if (tresor.templates && tresor.templates !== nom) nodes.push(' ', scizBold(tresor.templates));
-    if (tresor.mithril) nodes.push(' ', scizBold('en Mithril'));
-    if (tresor.effet) nodes.push(` (${tresor.effet})`);
+    const parts = [];
+    if (tresor.templates && tresor.templates !== nom) parts.push(scizBold(tresor.templates));
+    if (tresor.mithril) parts.push(scizBold('en Mithril'));
+    if (tresor.effet) parts.push(String(tresor.effet));
     if (row.scizHiddenLabel === 'Enterré' || String(row.base.nom ?? '').includes('Enterré')) {
-        nodes.push(scizHiddenIcon('Enterré'));
+        parts.push(scizHiddenIcon('Enterré'));
     }
-    return nodes;
+    return parts.flatMap((node, index) => index ? [' ', node] : [node]);
 }
 
-function scizPrintMushroom(champignon, row) {
-    const nodes = [String(champignon.nom ?? row.base.nom ?? '')];
-    if (champignon.qualite) nodes.push(' ', scizBold(champignon.qualite));
-    return nodes;
+function scizPrintMushroom(champignon) {
+    return champignon.qualite ? [scizBold(champignon.qualite)] : [];
 }
 
 function scizPrintTrap(piege, row) {
@@ -4294,7 +4868,7 @@ function scizPrintTrap(piege, row) {
 
 function scizPrintPortal(portail) {
     return [
-        'Portail de Téléportaion de ',
+        'Portail de Téléportation de ',
         app.ui.el('a', {
             text: String(portail.owner_nom ?? ''),
             class: 'troll',
@@ -4707,7 +5281,7 @@ function scizEnsureCell(row) {
 
 function scizFormatInline(row) {
     if (row.type === 'tresors') return scizPrintTreasure(row.enrich.caracs, row);
-    if (row.type === 'champignons') return scizPrintMushroom(row.enrich.caracs, row);
+    if (row.type === 'champignons') return scizPrintMushroom(row.enrich.caracs);
     if (row.type === 'lieux') return scizPrintLieu(row);
 }
 
@@ -4775,8 +5349,15 @@ function scizRenderView(model, jwt, ctx) {
             for (const cell of scizColumnCells(table)) cell.style.display = show ? 'table-cell' : 'none';
         }
         for (const entry of inline) {
-            if (show) entry.cell.replaceChildren(...[].concat(entry.render() ?? []));
-            else scizRestoreCell(entry.cell);
+            if (show) {
+                const nodes = [].concat(entry.render() ?? []);
+                if (nodes.length === 0) continue;
+                scizRestoreCell(entry.cell);
+                const original = entry.cell.textContent.trim();
+                entry.cell.append(app.ui.el('span', {
+                    style: { fontSize: 'smaller' },
+                }, [original ? ' · ' : '', ...nodes]));
+            } else scizRestoreCell(entry.cell);
         }
         for (const entry of switches) entry.img.style.opacity = show ? '1' : '0.5';
         if (!show) vueClosePopup();

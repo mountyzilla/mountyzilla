@@ -5,6 +5,7 @@
 
 const CDM_URL = 'https://mz.mh.raistlin.fr/mz/getCaracMonstre.php';
 const CDM_SEND_URL = 'https://mz.mh.raistlin.fr/mz/cdmdispatcherV2.php';
+const CDM_MAX_PER_REQUEST = 500;
 
 /** Merge a CDM response into the cached one: fresh entries win, metadata goes last. */
 function cdmMerge(newData, cacheData) {
@@ -22,6 +23,84 @@ function cdmMerge(newData, cacheData) {
 
 /** Gowaps and hidden monsters have no CdM entry, like v1's `nivMZ_no`. */
 const CDM_SKIPPED = /^[^\[]*(Gowap|Flou)/i;
+
+/** Unique monsters in view order; duplicates (Nvoitdouble) are requested once. */
+function cdmUniqueMonsters(monsters) {
+    const seen = new Set();
+    const unique = [];
+    for (const row of monsters) {
+        if (seen.has(row.id)) continue;
+        seen.add(row.id);
+        unique.push(row);
+    }
+    return unique;
+}
+
+/** Fetch one CDM batch, sharing the merged session cache with v1's `_merge` semantics. */
+async function cdmRequest(rows) {
+    const seen = new Set();
+    const request = [];
+    for (const [index, row] of rows.entries()) {
+        if (seen.has(row.id)) continue;
+        seen.add(row.id);
+        request.push({ index, id: row.id, nom: row.base.nom });
+    }
+    return app.http.postJson(CDM_URL, {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `l=${JSON.stringify(request)}`,
+        cache: { store: app.cache, key: 'cdm', ttlMinutes: 5, merge: cdmMerge },
+    });
+}
+
+/** Apply matching fiches to every view row; returns the newly processed unique ids. */
+function cdmApplyFiches(model, monsters, unique, processed, data) {
+    const fiches = new Map();
+    for (const fiche of Array.isArray(data) ? data : []) {
+        if ('id' in fiche) fiches.set(Number(fiche.id), fiche);
+    }
+    let newly = 0;
+    for (const row of unique) {
+        if (!fiches.has(Number(row.id))) continue;
+        if (processed.has(row.id)) continue;
+        processed.add(row.id);
+        newly++;
+    }
+    for (const row of monsters) {
+        const fiche = fiches.get(Number(row.id));
+        if (fiche) row.enrich.cdm = fiche;
+    }
+    vueRenderMonsters(model);
+    vueExpose(model);
+    return newly;
+}
+
+function cdmSetNextButton(button, lines) {
+    button.replaceChildren(...lines.flatMap((line, index) => (index > 0 ? [app.ui.el('br'), line] : [line])));
+}
+
+function cdmNextButton() {
+    const existing = document.getElementById('MZ_boutonSuiteCdM');
+    if (existing) return existing;
+    const button = app.ui.el('div', {
+        attr: { id: 'MZ_boutonSuiteCdM' },
+        style: {
+            position: 'fixed',
+            border: '1px solid black',
+            bottom: app.ui.pick({ desktop: '10px', mobile: '55px' }),
+            right: app.ui.pick({ desktop: '10px', mobile: '5px' }),
+            fontSize: app.ui.pick({ desktop: 'large', mobile: 'small' }),
+            padding: '5px',
+            backgroundImage: 'url("/mountyhall/MH_Packs/packMH_parchemin/fond/fond2.jpg")',
+            color: 'black',
+            borderRadius: '10px',
+            cursor: 'pointer',
+            zIndex: '500',
+        },
+    });
+    button.title = 'Shift-Click pour faire disparaitre ce bouton sans demander les CdMs';
+    document.body.append(button);
+    return button;
+}
 
 /** Monster name and id from MonsterView's title, with v1's dead-monster fallback. */
 function cdmMonsterTitle() {
@@ -91,7 +170,7 @@ async function cdmMonsterView(ctx) {
         ctx.log.warn("CdM : point d'insertion introuvable");
         return;
     }
-    const body = app.ui.el('div', { style: { display: 'none' } }, vueMonsterPopupBody(fiche));
+    const body = app.ui.el('div', { style: { display: 'none' } }, vueMonsterPopupBody(fiche, { base: { nom } }));
     const block = app.ui.el('div', {
         attr: { id: 'mz-cdm-monster' },
         class: 'mh_tdpage',
@@ -385,31 +464,62 @@ app.register({
                 return;
             }
 
-            // TODO: batch requests like v1 (`MZ_boutonSuiteCdM`, max 500 per request,
-            // and a button to ask for the remaining monsters' CdMs).
-            const seen = new Set();
-            const request = [];
-            for (const [index, row] of monsters.entries()) {
-                if (seen.has(row.id)) continue; // duplicates (Nvoitdouble)
-                seen.add(row.id);
-                request.push({ index, id: row.id, nom: row.base.nom });
+            const unique = cdmUniqueMonsters(monsters);
+            const total = unique.length;
+            const processed = new Set();
+            const remaining = () => unique.filter((row) => !processed.has(row.id));
+            const data = await cdmRequest(unique.slice(0, CDM_MAX_PER_REQUEST));
+            const matched = cdmApplyFiches(model, monsters, unique, processed, data);
+            let rest = remaining();
+            if (rest.length === 0) {
+                ctx.log.info(`CdM : ${processed.size}/${total} fiche(s) associée(s)`);
+                return;
             }
-            const data = await app.http.postJson(CDM_URL, {
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: `l=${JSON.stringify(request)}`,
-                cache: { store: app.cache, key: 'cdm', ttlMinutes: 5, merge: cdmMerge },
-            });
-
-            const fiches = new Map();
-            for (const fiche of data) if ('id' in fiche) fiches.set(fiche.id, fiche);
-            let found = 0;
-            for (const row of monsters) {
-                row.enrich.cdm = fiches.get(row.id) ?? null;
-                if (row.enrich.cdm !== null) found++;
-            }
-            ctx.log.info(`CdM : ${found}/${monsters.length} fiche(s) associée(s)`);
-            vueRenderMonsters(model);
-            vueExpose(model);
+            ctx.log.info(`CdM : ${processed.size}/${total} fiche(s) associée(s), ${rest.length} restante(s)`);
+            const button = cdmNextButton();
+            const requestNext = async (event) => {
+                if (event?.shiftKey) {
+                    button.remove();
+                    return;
+                }
+                button.style.cursor = '';
+                button.onclick = (evt) => { if (evt?.shiftKey) button.remove(); };
+                try {
+                    while (remaining().length > 0) {
+                        const pending = remaining();
+                        cdmSetNextButton(button, [`en cours ${processed.size}/${total}`]);
+                        app.cache.remove('cdm_merge');
+                        const before = processed.size;
+                        const nextData = await cdmRequest(pending.slice(0, CDM_MAX_PER_REQUEST));
+                        cdmApplyFiches(model, monsters, unique, processed, nextData);
+                        if (processed.size === before) {
+                            ctx.log.warn(`CdM : aucun résultat pour ${pending.slice(0, CDM_MAX_PER_REQUEST).length} monstre(s)`);
+                            break;
+                        }
+                    }
+                } catch (exc) {
+                    ctx.log.warn('CdM : récupération des CdM restantes impossible', exc);
+                }
+                rest = remaining();
+                if (rest.length === 0) {
+                    button.remove();
+                    ctx.log.info(`CdM : ${processed.size}/${total} fiche(s) associée(s)`);
+                    return;
+                }
+                cdmSetNextButton(button, [
+                    `${processed.size} CdM(s) récupérées`,
+                    'Cliquer ici pour demander les CdMs',
+                    `des ${rest.length} monstres restants`,
+                ]);
+                button.style.cursor = 'pointer';
+                button.onclick = requestNext;
+            };
+            cdmSetNextButton(button, [
+                `${matched} CdM(s) récupérées`,
+                'Cliquer ici pour demander les CdMs',
+                `des ${rest.length} monstres restants`,
+            ]);
+            button.onclick = requestNext;
         },
     }, {
         id: 'cdm/monster-view',

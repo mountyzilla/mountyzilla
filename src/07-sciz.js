@@ -376,20 +376,18 @@ function scizDetectHiddenLabel(row, cell) {
 
 function scizPrintTreasure(tresor, row) {
     const nom = tresor.nom ?? row.base.nom ?? '';
-    const nodes = [String(nom)];
-    if (tresor.templates && tresor.templates !== nom) nodes.push(' ', scizBold(tresor.templates));
-    if (tresor.mithril) nodes.push(' ', scizBold('en Mithril'));
-    if (tresor.effet) nodes.push(` (${tresor.effet})`);
+    const parts = [];
+    if (tresor.templates && tresor.templates !== nom) parts.push(scizBold(tresor.templates));
+    if (tresor.mithril) parts.push(scizBold('en Mithril'));
+    if (tresor.effet) parts.push(String(tresor.effet));
     if (row.scizHiddenLabel === 'Enterré' || String(row.base.nom ?? '').includes('Enterré')) {
-        nodes.push(scizHiddenIcon('Enterré'));
+        parts.push(scizHiddenIcon('Enterré'));
     }
-    return nodes;
+    return parts.flatMap((node, index) => index ? [' ', node] : [node]);
 }
 
-function scizPrintMushroom(champignon, row) {
-    const nodes = [String(champignon.nom ?? row.base.nom ?? '')];
-    if (champignon.qualite) nodes.push(' ', scizBold(champignon.qualite));
-    return nodes;
+function scizPrintMushroom(champignon) {
+    return champignon.qualite ? [scizBold(champignon.qualite)] : [];
 }
 
 function scizPrintTrap(piege, row) {
@@ -405,7 +403,7 @@ function scizPrintTrap(piege, row) {
 
 function scizPrintPortal(portail) {
     return [
-        'Portail de Téléportaion de ',
+        'Portail de Téléportation de ',
         app.ui.el('a', {
             text: String(portail.owner_nom ?? ''),
             class: 'troll',
@@ -818,7 +816,7 @@ function scizEnsureCell(row) {
 
 function scizFormatInline(row) {
     if (row.type === 'tresors') return scizPrintTreasure(row.enrich.caracs, row);
-    if (row.type === 'champignons') return scizPrintMushroom(row.enrich.caracs, row);
+    if (row.type === 'champignons') return scizPrintMushroom(row.enrich.caracs);
     if (row.type === 'lieux') return scizPrintLieu(row);
 }
 
@@ -886,8 +884,15 @@ function scizRenderView(model, jwt, ctx) {
             for (const cell of scizColumnCells(table)) cell.style.display = show ? 'table-cell' : 'none';
         }
         for (const entry of inline) {
-            if (show) entry.cell.replaceChildren(...[].concat(entry.render() ?? []));
-            else scizRestoreCell(entry.cell);
+            if (show) {
+                const nodes = [].concat(entry.render() ?? []);
+                if (nodes.length === 0) continue;
+                scizRestoreCell(entry.cell);
+                const original = entry.cell.textContent.trim();
+                entry.cell.append(app.ui.el('span', {
+                    style: { fontSize: 'smaller' },
+                }, [original ? ' · ' : '', ...nodes]));
+            } else scizRestoreCell(entry.cell);
         }
         for (const entry of switches) entry.img.style.opacity = show ? '1' : '0.5';
         if (!show) vueClosePopup();
