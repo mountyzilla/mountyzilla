@@ -684,6 +684,13 @@ function profilRenderLieux(doc) {
             target: '_blank',
         },
     }));
+    cellule.append(' - ', app.ui.el('a', {
+        text: 'MappyTroll',
+        attr: {
+            href: `${PROFIL_BRICOL_URL}mountyhall/itineraireBis.php?x1=${x}&y1=${y}&n1=${n}`,
+            target: '_blank',
+        },
+    }));
 }
 
 // v1 `arrayTalents`: MH talent name (accents removed) → Anatrolliseur code.

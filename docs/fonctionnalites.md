@@ -42,7 +42,7 @@ Légende : ✅ = déjà porté dans la v2 (`src/`) ; 🆕 = fonctionnalité nouv
 
 ## Profil
 - ✅ Caractéristiques : moyenne dans la colonne Total, fatigue optimale, durée de blessure, compensation et marge de tour.
-- ✅ Description : nombre de jours dans le hall ; lien « Lieux à proximité ».
+- ✅ Description : nombre de jours dans le hall ; liens « Lieux à proximité » et « MappyTroll ».
 - ✅ Expérience : niveau de cible minimal et PX restants (petite ligne), PI par jour, jours par meurtre et par mort.
 - ✅ Totaux des compétences/sortilèges et effets des talents en lignes de détail (sans survol, mobile compris).
 - ✅ Lien vers l'Anatrolliseur, compétences et sortilèges compris.
