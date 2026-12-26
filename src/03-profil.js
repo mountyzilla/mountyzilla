@@ -347,7 +347,7 @@ function profilBmFatigue(bmFatigue, numTroll) {
     const list = [];
     let fresh = false;
     if (bmFatigue > 0) {
-        // shortcut: the malus page is not ported yet; read the v1 "tour-fatigue;" string.
+        // Both v1 and v2 store "tour-fatigue;" per turn; fall back to the v1 key.
         const entries = String(profilStored(numTroll, 'bm.fatigue', 'bm.fatigue') ?? '')
             .split(';')
             .filter(Boolean)

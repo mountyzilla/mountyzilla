@@ -116,8 +116,9 @@ registries and the `troll` handler), `02-options.js` (the options page), `03-pro
 caracs and position snapshot), `04-talents.js` (competence/spell totals and effects),
 `05-vue.js` (view snapshot `v2.<troll>.vue`, the base for the rest of the view features),
 `06-cdm.js` (CdM fetch/send and cache), `07-sciz.js` (SCIZ events and view data),
-`09-mouches.js` (flies accounting and detail toggle), the opt-in `97-live-tests.js`,
-`98-dispatch.js` (dispatch) and `99-closure-close.js`; the build output is
+`09-mouches.js` (flies accounting and detail toggle), `10-bonus-malus.js` (bonus/malus summary
+and fatigue BM), the opt-in `97-live-tests.js`, `98-dispatch.js` (dispatch) and
+`99-closure-close.js`; the build output is
 `mz.user.js`. The feature fragments above appear one at a time as each feature moves out of the v1
 monolith; the shell tail joins `98-dispatch.js` when that tail is written.
 
@@ -197,7 +198,7 @@ Rules:
   meaning. It namespaces keys itself (`v<major>.<key>` global, `v<major>.<numTroll>.<key>` per
   troll) and lowercases the key path, so callers pass a short key and never build key strings by
   hand. Dots mark the key hierarchy; underscores inside a final segment are allowed
-  (`sciz.show_events`, `bm.fatigue`, `dla.courante`).
+  (`sciz.show_events`, `bm.fatigue`, `bm.hide_list`, `dla.courante`).
 - **`profil` is one snapshot per troll**, written only by the profile handler:
   `{ extractionDate, race, niveau, caracs, talents }`. Consumers read it whole and derive totals
   (`base + Bmp + Bmm`) instead of storing them. `talents` maps the raw MH talent name to its
@@ -702,6 +703,20 @@ next to the page header (`MHTitreH2`) toggles the detail rows and `thead`; it sh
 `window-maximize` while hidden and `window-minimize` while visible, and stores the hidden state as
 a boolean per troll under `mouches.hidden` (`v2.<troll>.mouches.hidden`). v1's click on the header and
 summary also toggles the detail.
+
+Bonus/malus are the `bm/page` render handler on `MH_Play/Play_BM`. It parses the `#bmm` table body
+into v1's effect list and, for every duration present, inserts `BilanDetail` / `BilanSomme` rows in
+the table footer before the current `tfoot.childNodes[2]` (re-read per row, so the earliest-fading
+durations end up first): decumulated totals per effect name and
+physical/magical type (Amnésie excluded, fatigue never decumulated, `TOUR` counted in half-minutes),
+sorted in v1's carac order. The detail row keeps `ATT`/`DEG`/`Armure` physical and magical values
+separate (`+p\+m`), while the summary row sums them; a duration with no visible effect is skipped
+and an empty summary reads `Aucun effet`. Clicking the footer toggles detail/summary and stores
+`bm.detail`; clicking the page title toggles the effect list, table header and the `décumul` help
+row and stores `bm.hide_list`, both booleans per troll. The same analysis runs as the
+`bm/turn-start` parse handler on `MH_Play/TurnStart`, reading the `#BMEncours` items, and both
+handlers write the per-troll `bm.fatigue` string (`tour-fatigue;...`) used by the profile's Kastar
+mode.
 
 Limits worth knowing: the name cell grows (PV/PA bars, caracs, icons) and may squeeze its
 neighbours; `cloneNode` drops `addEventListener` listeners (today the name cell only uses inline
