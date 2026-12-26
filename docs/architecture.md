@@ -114,9 +114,10 @@ Rules:
 Today `src/` holds `00-closure-open.js` (metadata, licence, closure open), `01-base-mz.js` (boot,
 registries and the `troll` handler), `02-options.js` (the options page), `03-profil.js` (profile
 caracs and position snapshot), `04-talents.js` (competence/spell totals and effects),
-`05-vue.js` (view snapshot `v2.<troll>.vue`, the base for the rest of the view features), the opt-in
-`97-live-tests.js`, `98-dispatch.js` (dispatch) and
-`99-closure-close.js`; the build output is
+`05-vue.js` (view snapshot `v2.<troll>.vue`, the base for the rest of the view features),
+`06-cdm.js` (CdM fetch/send and cache), `07-sciz.js` (SCIZ events and view data),
+`09-mouches.js` (flies accounting and detail toggle), the opt-in `97-live-tests.js`,
+`98-dispatch.js` (dispatch) and `99-closure-close.js`; the build output is
 `mz.user.js`. The feature fragments above appear one at a time as each feature moves out of the v1
 monolith; the shell tail joins `98-dispatch.js` when that tail is written.
 
@@ -682,6 +683,17 @@ logo toggles all SCIZ view insertion globally, like events, and stores `SCIZ_SHO
 restores the MH cells, hides the column and rows only SCIZ knows). It is appended at the end of
 `<main>` on desktop; on mobile a 20 px icon is positioned immediately right of the footer's
 `Activer`/`Refresh` link.
+
+Mouches are the `mouches/page` render handler on `MH_Play/Play_mouche`. MH already renders the
+summary in the `.entete` block after `#mouches` (older markup used `tfoot`). The handler reads the
+detail rows, counts flies present (`La Mouche est là`) by type, sums their effects, then only
+annotates where they differ from MH's summary: `Effet total` values (keeping matching segments)
+and the `N ... à <type>` lines with the number actually present, both in `var(--color-link)`.
+Absent fly rows are coloured in `var(--color-link)`. On mobile, row state images are replaced with
+the parchemin pack's `mouche1.jpg` (present) / `mouche2.jpg` (absent) icons. A Tabler icon button appended
+next to the page header (`MHTitreH2`) toggles the detail rows and `thead`; it shows
+`window-maximize` while hidden and `window-minimize` while visible, and stores the hidden state as
+a boolean under `mouches.hidden`. v1's click on the header and summary also toggles the detail.
 
 Limits worth knowing: the name cell grows (PV/PA bars, caracs, icons) and may squeeze its
 neighbours; `cloneNode` drops `addEventListener` listeners (today the name cell only uses inline

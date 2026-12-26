@@ -171,6 +171,18 @@ function createPage() {
 // Copy each icon's path `d` data (or a list for multi-path icons) from its icon page SVG.
 const TABLER_ICONS = Object.freeze({
     script: 'M17 20h-11a3 3 0 0 1 0 -6h11a3 3 0 0 0 0 6h1a3 3 0 0 0 3 -3v-11a2 2 0 0 0 -2 -2h-10a2 2 0 0 0 -2 2v8',
+    'window-maximize': [
+        'M3 17a1 1 0 0 1 1 -1h3a1 1 0 0 1 1 1v3a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1l0 -3',
+        'M4 12v-6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-6',
+        'M12 8h4v4',
+        'M16 8l-5 5',
+    ],
+    'window-minimize': [
+        'M3 17a1 1 0 0 1 1 -1h3a1 1 0 0 1 1 1v3a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1l0 -3',
+        'M4 12v-6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-6',
+        'M15 13h-4v-4',
+        'M11 13l5 -5',
+    ],
 });
 
 /**
