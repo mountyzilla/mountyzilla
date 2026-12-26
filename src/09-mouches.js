@@ -142,14 +142,15 @@ function mouchesMobileImages(rows) {
 function mouchesDisplay(table, rows, summary) {
     const head = table.tHead;
     const title = document.getElementById('MHTitreH2');
-    let hidden = app.storage.get(MOUCHES_HIDDEN_KEY) === true;
+    const store = app.storage.troll;
+    let hidden = store.get(MOUCHES_HIDDEN_KEY) === true;
     let button;
 
     const apply = (next, persist) => {
         hidden = next;
         for (const tr of rows) tr.style.display = hidden ? 'none' : '';
         if (head) head.style.display = hidden ? 'none' : '';
-        if (persist) app.storage.set(MOUCHES_HIDDEN_KEY, hidden);
+        if (persist) store.set(MOUCHES_HIDDEN_KEY, hidden);
         if (!button) return;
         const label = hidden ? 'Afficher le détail des mouches' : 'Masquer le détail des mouches';
         const icon = app.ui.icon(hidden ? 'window-maximize' : 'window-minimize', { size: 20 });
@@ -215,7 +216,7 @@ app.register({
         id: 'mouches/page',
         match: (page) => page.is('MH_Play/Play_mouche'),
         phase: PHASE.render,
-        guards: [],
+        guards: ['troll'],
         run: runMouches,
     }],
 });

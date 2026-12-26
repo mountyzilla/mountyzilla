@@ -8,8 +8,8 @@ const SCIZ_URL = 'https://www.sciz.fr/api';
 const SCIZ_EVENTS_MAX_DELTA = 5000; // ms tolerance when matching an MH event to a SCIZ one
 const SCIZ_VIEW_MAX_TREASURES = 100;
 const SCIZ_VIEW_MAX_MUSHROOMS = 100;
-const SCIZ_SHOW_EVENTS_KEY = 'SCIZ_SHOW_EVENTS';
-const SCIZ_SHOW_VIEW_KEY = 'SCIZ_SHOW_VIEW';
+const SCIZ_SHOW_EVENTS_KEY = 'sciz.show_events';
+const SCIZ_SHOW_VIEW_KEY = 'sciz.show_view';
 const SCIZ_EVENT_STYLE_ID = 'mz-sciz-event-style';
 const SCIZ_CELL_ORIGINALS = new WeakMap();
 const SCIZ_BESTIAIRE_TEXT = new WeakMap();
@@ -61,6 +61,7 @@ async function scizBestiaire(model, jwt) {
     const monsters = scizRows(model, 'monstres');
     const mobs = monsters.map((row) => scizMonsterName(row.base.nom)).filter(Boolean);
     if (mobs.length === 0) return;
+    // shortcut: cache key embeds location.search; normalize when cache key naming is revisited.
     const data = await scizPost(jwt, 'bestiaire/check', `sciz.bestiaire${location.search}`, { mobs });
     const found = new Set(data.bestiaire ?? []);
     for (const row of monsters) {

@@ -348,7 +348,7 @@ function profilBmFatigue(bmFatigue, numTroll) {
     let fresh = false;
     if (bmFatigue > 0) {
         // shortcut: the malus page is not ported yet; read the v1 "tour-fatigue;" string.
-        const entries = String(profilStored(numTroll, 'bmFatigue', 'bm.fatigue') ?? '')
+        const entries = String(profilStored(numTroll, 'bm.fatigue', 'bm.fatigue') ?? '')
             .split(';')
             .filter(Boolean)
             .map((part) => (part.match(/\d+/g) ?? []).map(Number))
@@ -386,11 +386,11 @@ function profilStoreDate(numTroll, key, date) {
 /** v1 `updateData`: when the DLA moves forward, the previous one becomes the last started turn. */
 function profilTrackDla(dla, numTroll) {
     if (!dla || numTroll === undefined) return;
-    const enCours = profilReadDate(numTroll, 'dlaEnCours', 'DLA.encours');
+    const enCours = profilReadDate(numTroll, 'dla.courante', 'DLA.encours');
     if (enCours && dla.getTime() > enCours.getTime()) {
-        profilStoreDate(numTroll, 'dlaAncienne', enCours);
+        profilStoreDate(numTroll, 'dla.ancienne', enCours);
     }
-    profilStoreDate(numTroll, 'dlaEnCours', dla);
+    profilStoreDate(numTroll, 'dla.courante', dla);
 }
 
 /** v1 `setAccel` + `refreshAccel`: DLA and PV acceleration, Kastar only unless dev mode. */
@@ -418,7 +418,7 @@ function profilRenderAccel(doc, ctx) {
     if (!overDla) profilTrackDla(dla, ctx.numTroll);
     let fat = overDla ? Math.floor(fatigue / 1.25) : fatigue;
     const accelDla = overDla ? (next ?? dla) : dla;
-    let lastDla = overDla ? dla : profilReadDate(ctx.numTroll, 'dlaAncienne', 'DLA.ancienne');
+    let lastDla = overDla ? dla : profilReadDate(ctx.numTroll, 'dla.ancienne', 'DLA.ancienne');
     const pvActuel = overDla ? Math.min(pv + reg, pvMax) : pv;
     const bm = profilBmFatigue(bmFatigue, ctx.numTroll);
     if (overDla) bm.list.shift();
@@ -442,7 +442,7 @@ function profilRenderAccel(doc, ctx) {
             text: 'Votre DLA est dépassée, calculs basés sur des estimations.',
             style: { color: 'red' },
         }), app.ui.el('br'));
-        profilStoreDate(ctx.numTroll, 'dlaAncienne', dla);
+        profilStoreDate(ctx.numTroll, 'dla.ancienne', dla);
     }
 
     let skip = false;
@@ -518,7 +518,7 @@ function profilRenderAccel(doc, ctx) {
                         return;
                     }
                     lastDla = date;
-                    profilStoreDate(ctx.numTroll, 'dlaAncienne', date);
+                    profilStoreDate(ctx.numTroll, 'dla.ancienne', date);
                     lastLabel.textContent = profilDateTexte(date);
                     lastZone.replaceChildren(lastLabel);
                     refresh();

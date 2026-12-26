@@ -301,7 +301,7 @@ function createStorage(log) {
     };
 
     const createStore = (prefix) => {
-        const fullKey = (key) => `${prefix}${key}`;
+        const fullKey = (key) => `${prefix}${String(key).toLowerCase()}`;
         const store = {
             get(key) {
                 try {
@@ -604,14 +604,22 @@ async function hashHex(text, algorithm) {
 
 /**
  * Declared user settings over storage: defaults and namespacing.
- * Keys are "<group>.<featureId>.<key>" in the global store, or in the
- * per-troll store when the schema declares `scope: 'troll'`.
+ * Keys are lowercase "<group>.<key>" when group and featureId match, else
+ * "<group>.<featureId>.<key>", in the global store or the per-troll store when
+ * the schema declares `scope: 'troll'`.
  * Values keep their native JSON types; the options page validates with HTML inputs.
  */
+function optionKeyPath(group, featureId, key) {
+    const owner = String(group).toLowerCase();
+    const feature = String(featureId).toLowerCase();
+    const prefix = owner === feature ? owner : `${owner}.${feature}`;
+    return `${prefix}.${String(key).toLowerCase()}`;
+}
+
 function createOptions(log, storage) {
     const entryOf = (featureId, key) => {
         const group = featureGroups.get(featureId) ?? 'divers';
-        const fullKey = `${group}.${featureId}.${key}`;
+        const fullKey = optionKeyPath(group, featureId, key);
         const entry = optionSchemas.get(fullKey);
         if (!entry) log.warn(`Option inconnue : ${fullKey}`);
         return entry;
@@ -686,7 +694,7 @@ function registerHandler(featureId, handler) {
 }
 
 function registerOption(group, featureId, key, schema) {
-    const fullKey = `${group}.${featureId}.${key}`;
+    const fullKey = optionKeyPath(group, featureId, key);
     const reject = (reason) => app.log.warn(`Option ignorée ${fullKey} : ${reason}`);
 
     if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) { reject('schéma invalide'); return; }

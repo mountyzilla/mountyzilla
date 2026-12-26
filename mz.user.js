@@ -344,7 +344,7 @@ function createStorage(log) {
     };
 
     const createStore = (prefix) => {
-        const fullKey = (key) => `${prefix}${key}`;
+        const fullKey = (key) => `${prefix}${String(key).toLowerCase()}`;
         const store = {
             get(key) {
                 try {
@@ -647,14 +647,22 @@ async function hashHex(text, algorithm) {
 
 /**
  * Declared user settings over storage: defaults and namespacing.
- * Keys are "<group>.<featureId>.<key>" in the global store, or in the
- * per-troll store when the schema declares `scope: 'troll'`.
+ * Keys are lowercase "<group>.<key>" when group and featureId match, else
+ * "<group>.<featureId>.<key>", in the global store or the per-troll store when
+ * the schema declares `scope: 'troll'`.
  * Values keep their native JSON types; the options page validates with HTML inputs.
  */
+function optionKeyPath(group, featureId, key) {
+    const owner = String(group).toLowerCase();
+    const feature = String(featureId).toLowerCase();
+    const prefix = owner === feature ? owner : `${owner}.${feature}`;
+    return `${prefix}.${String(key).toLowerCase()}`;
+}
+
 function createOptions(log, storage) {
     const entryOf = (featureId, key) => {
         const group = featureGroups.get(featureId) ?? 'divers';
-        const fullKey = `${group}.${featureId}.${key}`;
+        const fullKey = optionKeyPath(group, featureId, key);
         const entry = optionSchemas.get(fullKey);
         if (!entry) log.warn(`Option inconnue : ${fullKey}`);
         return entry;
@@ -729,7 +737,7 @@ function registerHandler(featureId, handler) {
 }
 
 function registerOption(group, featureId, key, schema) {
-    const fullKey = `${group}.${featureId}.${key}`;
+    const fullKey = optionKeyPath(group, featureId, key);
     const reject = (reason) => app.log.warn(`Option ignorée ${fullKey} : ${reason}`);
 
     if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) { reject('schéma invalide'); return; }
@@ -1526,7 +1534,7 @@ function profilBmFatigue(bmFatigue, numTroll) {
     let fresh = false;
     if (bmFatigue > 0) {
         // shortcut: the malus page is not ported yet; read the v1 "tour-fatigue;" string.
-        const entries = String(profilStored(numTroll, 'bmFatigue', 'bm.fatigue') ?? '')
+        const entries = String(profilStored(numTroll, 'bm.fatigue', 'bm.fatigue') ?? '')
             .split(';')
             .filter(Boolean)
             .map((part) => (part.match(/\d+/g) ?? []).map(Number))
@@ -1564,11 +1572,11 @@ function profilStoreDate(numTroll, key, date) {
 /** v1 `updateData`: when the DLA moves forward, the previous one becomes the last started turn. */
 function profilTrackDla(dla, numTroll) {
     if (!dla || numTroll === undefined) return;
-    const enCours = profilReadDate(numTroll, 'dlaEnCours', 'DLA.encours');
+    const enCours = profilReadDate(numTroll, 'dla.courante', 'DLA.encours');
     if (enCours && dla.getTime() > enCours.getTime()) {
-        profilStoreDate(numTroll, 'dlaAncienne', enCours);
+        profilStoreDate(numTroll, 'dla.ancienne', enCours);
     }
-    profilStoreDate(numTroll, 'dlaEnCours', dla);
+    profilStoreDate(numTroll, 'dla.courante', dla);
 }
 
 /** v1 `setAccel` + `refreshAccel`: DLA and PV acceleration, Kastar only unless dev mode. */
@@ -1596,7 +1604,7 @@ function profilRenderAccel(doc, ctx) {
     if (!overDla) profilTrackDla(dla, ctx.numTroll);
     let fat = overDla ? Math.floor(fatigue / 1.25) : fatigue;
     const accelDla = overDla ? (next ?? dla) : dla;
-    let lastDla = overDla ? dla : profilReadDate(ctx.numTroll, 'dlaAncienne', 'DLA.ancienne');
+    let lastDla = overDla ? dla : profilReadDate(ctx.numTroll, 'dla.ancienne', 'DLA.ancienne');
     const pvActuel = overDla ? Math.min(pv + reg, pvMax) : pv;
     const bm = profilBmFatigue(bmFatigue, ctx.numTroll);
     if (overDla) bm.list.shift();
@@ -1620,7 +1628,7 @@ function profilRenderAccel(doc, ctx) {
             text: 'Votre DLA est dépassée, calculs basés sur des estimations.',
             style: { color: 'red' },
         }), app.ui.el('br'));
-        profilStoreDate(ctx.numTroll, 'dlaAncienne', dla);
+        profilStoreDate(ctx.numTroll, 'dla.ancienne', dla);
     }
 
     let skip = false;
@@ -1696,7 +1704,7 @@ function profilRenderAccel(doc, ctx) {
                         return;
                     }
                     lastDla = date;
-                    profilStoreDate(ctx.numTroll, 'dlaAncienne', date);
+                    profilStoreDate(ctx.numTroll, 'dla.ancienne', date);
                     lastLabel.textContent = profilDateTexte(date);
                     lastZone.replaceChildren(lastLabel);
                     refresh();
@@ -4485,8 +4493,8 @@ const SCIZ_URL = 'https://www.sciz.fr/api';
 const SCIZ_EVENTS_MAX_DELTA = 5000; // ms tolerance when matching an MH event to a SCIZ one
 const SCIZ_VIEW_MAX_TREASURES = 100;
 const SCIZ_VIEW_MAX_MUSHROOMS = 100;
-const SCIZ_SHOW_EVENTS_KEY = 'SCIZ_SHOW_EVENTS';
-const SCIZ_SHOW_VIEW_KEY = 'SCIZ_SHOW_VIEW';
+const SCIZ_SHOW_EVENTS_KEY = 'sciz.show_events';
+const SCIZ_SHOW_VIEW_KEY = 'sciz.show_view';
 const SCIZ_EVENT_STYLE_ID = 'mz-sciz-event-style';
 const SCIZ_CELL_ORIGINALS = new WeakMap();
 const SCIZ_BESTIAIRE_TEXT = new WeakMap();
@@ -4538,6 +4546,7 @@ async function scizBestiaire(model, jwt) {
     const monsters = scizRows(model, 'monstres');
     const mobs = monsters.map((row) => scizMonsterName(row.base.nom)).filter(Boolean);
     if (mobs.length === 0) return;
+    // shortcut: cache key embeds location.search; normalize when cache key naming is revisited.
     const data = await scizPost(jwt, 'bestiaire/check', `sciz.bestiaire${location.search}`, { mobs });
     const found = new Set(data.bestiaire ?? []);
     for (const row of monsters) {
@@ -5640,14 +5649,15 @@ function mouchesMobileImages(rows) {
 function mouchesDisplay(table, rows, summary) {
     const head = table.tHead;
     const title = document.getElementById('MHTitreH2');
-    let hidden = app.storage.get(MOUCHES_HIDDEN_KEY) === true;
+    const store = app.storage.troll;
+    let hidden = store.get(MOUCHES_HIDDEN_KEY) === true;
     let button;
 
     const apply = (next, persist) => {
         hidden = next;
         for (const tr of rows) tr.style.display = hidden ? 'none' : '';
         if (head) head.style.display = hidden ? 'none' : '';
-        if (persist) app.storage.set(MOUCHES_HIDDEN_KEY, hidden);
+        if (persist) store.set(MOUCHES_HIDDEN_KEY, hidden);
         if (!button) return;
         const label = hidden ? 'Afficher le détail des mouches' : 'Masquer le détail des mouches';
         const icon = app.ui.icon(hidden ? 'window-maximize' : 'window-minimize', { size: 20 });
@@ -5713,7 +5723,7 @@ app.register({
         id: 'mouches/page',
         match: (page) => page.is('MH_Play/Play_mouche'),
         phase: PHASE.render,
-        guards: [],
+        guards: ['troll'],
         run: runMouches,
     }],
 });

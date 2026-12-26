@@ -195,13 +195,16 @@ Rules:
 
 - **`storage` is raw and dumb**: `get/set/remove`, JSON in and out, no defaults, no coercion, no
   meaning. It namespaces keys itself (`v<major>.<key>` global, `v<major>.<numTroll>.<key>` per
-  troll), so callers pass a short key and never build key strings by hand.
+  troll) and lowercases the key path, so callers pass a short key and never build key strings by
+  hand. Dots mark the key hierarchy; underscores inside a final segment are allowed
+  (`sciz.show_events`, `bm.fatigue`, `dla.courante`).
 - **`profil` is one snapshot per troll**, written only by the profile handler:
   `{ extractionDate, race, niveau, caracs, talents }`. Consumers read it whole and derive totals
   (`base + Bmp + Bmm`) instead of storing them. `talents` maps the raw MH talent name to its
   percentage per level, indexed by level (`talents['Attaque Précise'][3]`), because a level's
   bonus applies only to the share of hits that level covers. `position` is `{ x, y, n, extractionDate }`
-  and stays a separate key because other pages write it at a different cadence.
+  and stays a separate key because other pages write it at a different cadence. The fatigue BM
+  and DLA timestamps are stored per troll as `bm.fatigue`, `dla.courante` and `dla.ancienne`.
   Display-only cells (per-turn deltas, DLA durations, PV headroom) are read from the page when the
   profile is rendered and never stored: they change every turn, and nothing outside that page uses them.
 - **`vue` is the last extracted view snapshot per troll**, stored at `v2.<troll>.vue`, written by
@@ -253,7 +256,9 @@ app.options.list();                             // [{ group, featureId, key, ful
 
 - **`group`** is the UI segment and the first key segment. It defaults to `divers`; the base
   features declare `core`. A feature is registered with its group once; a later `app.register` for
-  the same feature inherits it, and a contradiction warns and keeps the first group.
+  the same feature inherits it, and a contradiction warns and keeps the first group. When the
+  lowercased group and feature id are the same (`SCIZ` / `sciz`), the key path uses them only once
+  (`sciz.bestiaire` instead of `sciz.sciz.bestiaire`).
 - **`type`** is `bool`, `text`, `number`, `password` or `list`. **`label`** is French and required
   (the options page prints it as-is). **`default`** is optional and kept as given. **`hash`** is
   optional for `password` and forbidden otherwise: `md5`, `sha-1`, `sha-256` or `sha-512`. With it
@@ -270,10 +275,10 @@ app.options.list();                             // [{ group, featureId, key, ful
 - **`visible`** is an optional predicate: the options page skips the entry when it returns false.
   The developer-mode switch uses it to stay hidden from non-maintainers; `app.dev.enabled` also
   checks the maintainer id, so setting the stored key by hand changes nothing.
-- **`scope`** is `global` (default) or `troll`. The key is always `<group>.<featureId>.<key>`; the
-  `v2.` or `v2.<numTroll>.` prefix is the storage's job, never the caller's. `global` is kept for
-  now; in practice most settings may end up per troll, and that decision waits for the first real
-  case.
+- **`scope`** is `global` (default) or `troll`. The key path is lowercased
+  `<group>.<featureId>.<key>`, or `<group>.<key>` when group and feature id match; the `v2.` or
+  `v2.<numTroll>.` prefix is the storage's job, never the caller's. `global` is kept for now; in
+  practice most settings may end up per troll, and that decision waits for the first real case.
 - **No coercion layer.** Values keep their native JSON type (`bool`, `number`, `string`), and the
   options page relies on native HTML inputs and validation: `type=number` with `step` and
   `required`, `type=password`, `checkValidity()` / `reportValidity()`. `get` returns the stored
@@ -288,7 +293,8 @@ app.options.list();                             // [{ group, featureId, key, ful
 - **Registration rejects** an unknown `type`, a missing `label`, an unknown `scope`, an invalid
   `group`, a `hash` on a non-password option, an unknown `hash` value,
   a `list` without exactly one of `oneOf`/`anyOf`, empty or invalid choices or default, and a
-  duplicate `<group>.<featureId>.<key>`, each with a French warning; the first registration wins.
+  duplicate canonical key path (so two registers producing the same lowercased path conflict),
+  each with a French warning; the first registration wins.
 - **`app.options` is the only writer.** A feature that calls `storage.set` on an option key
   bypasses defaults and the save path, so it must not.
 - **A per-troll read needs `NUM_TROLL`.** Before it is known (login page, logged out) the per-troll
@@ -557,8 +563,8 @@ app.register({
 ```
 
 - Options are declared, not hand-built. One renderer, one save path, keys namespaced as
-  `<group>.<featureId>.<key>`. This is the biggest maintenance win: adding an option stops meaning
-  editing a 300-line table.
+  `<group>.<featureId>.<key>` (merged to `<group>.<key>` when group and feature id match). This is
+  the biggest maintenance win: adding an option stops meaning editing a 300-line table.
 - A feature declares as many handlers as it needs, on as many pages as it needs. A feature that
   contributes to a page it does not own (CDM data for the view, level column for monsters) is a
   handler in the right phase, not a modification of the owner's source.
@@ -670,7 +676,7 @@ SCIZ events are the `sciz/events` fetch handler on the event list pages (`View/P
 place, asks `hook/events` for the entity (`ai_IDPJ` or the current troll, with `as_EventType`'s
 first word as filter), matches by timestamp within 5 s, and swaps type/description while keeping
 MH's originals in memory. The logo button toggles MH/SCIZ display and stores the choice under
-`SCIZ_SHOW_EVENTS` (`false` hides SCIZ). Its logo uses the same placement as the view's.
+`sciz.show_events` (`false` hides SCIZ). Its logo uses the same placement as the view's.
 
 SCIZ view data is the `sciz/vue` fetch handler on `MH_Play/Play_vue`. Monsters found in the
 bestiaire get a column after `Actions` on desktop (after `Dist.` on mobile), and trolls with SCIZ
@@ -679,10 +685,11 @@ button opening the same bottom-right popup as CdM
 (bestiaire fetched on click for monsters, PV/DLA/PA/fatigue/concentration/caracs for trolls).
 Treasures and mushrooms (capped at 100), traps (missing ones inserted at their sorted position)
 and portals replace the name cell inline; an empty guild cell is filled from SCIZ. One 50 px SCIZ
-logo toggles all SCIZ view insertion globally, like events, and stores `SCIZ_SHOW_VIEW` (`false`
+logo toggles all SCIZ view insertion globally, like events, and stores `sciz.show_view` (`false`
 restores the MH cells, hides the column and rows only SCIZ knows). It is appended at the end of
 `<main>` on desktop; on mobile a 20 px icon is positioned immediately right of the footer's
-`Activer`/`Refresh` link.
+`Activer`/`Refresh` link. Known follow-up: the bestiaire cache key still embeds the raw
+`location.search` query string.
 
 Mouches are the `mouches/page` render handler on `MH_Play/Play_mouche`. MH already renders the
 summary in the `.entete` block after `#mouches` (older markup used `tfoot`). The handler reads the
@@ -693,7 +700,8 @@ Absent fly rows are coloured in `var(--color-link)`. On mobile, row state images
 the parchemin pack's `mouche1.jpg` (present) / `mouche2.jpg` (absent) icons. A Tabler icon button appended
 next to the page header (`MHTitreH2`) toggles the detail rows and `thead`; it shows
 `window-maximize` while hidden and `window-minimize` while visible, and stores the hidden state as
-a boolean under `mouches.hidden`. v1's click on the header and summary also toggles the detail.
+a boolean per troll under `mouches.hidden` (`v2.<troll>.mouches.hidden`). v1's click on the header and
+summary also toggles the detail.
 
 Limits worth knowing: the name cell grows (PV/PA bars, caracs, icons) and may squeeze its
 neighbours; `cloneNode` drops `addEventListener` listeners (today the name cell only uses inline
