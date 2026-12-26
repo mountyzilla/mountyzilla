@@ -12,7 +12,7 @@ app.register({
             phase: PHASE.late,
             guards: [],
             run(ctx) {
-                const keys = ['optionBool', 'optionText', 'optionNumber', 'optionPassword', 'optionListOne', 'optionListAny'];
+                const keys = ['optionBool', 'optionText', 'optionNumber', 'optionPassword', 'optionListOne', 'optionListAny', 'optionRecords'];
                 const button = app.ui.id('opts')?.querySelector('input.mh_form_submit');
                 if (!button) { ctx.log.warn('Options de test : bouton Sauvegarder introuvable'); return; }
                 // The save is async; read once its writes have settled, then report.
@@ -65,6 +65,28 @@ app.register({
             anyOf: ['choix 1', 'choix 2', 'choix 3'],
             default: ['choix 1', 'choix 3'],
             scope: 'troll',
+        },
+        optionRecords: {
+            type: 'records',
+            label: "Option test enregistrements répétables",
+            default: [],
+            scope: 'troll',
+            fields: {
+                active: {
+                    type: 'bool',
+                    label: 'Booléen',
+                    default: false,
+                },
+                name: {
+                    type: 'text',
+                    label: 'Texte',
+                },
+                count: {
+                    type: 'number',
+                    label: 'Nombre',
+                    default: 0,
+                },
+            },
         },
     },
 });

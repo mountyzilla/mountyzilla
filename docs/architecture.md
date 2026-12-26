@@ -260,7 +260,7 @@ app.options.list();                             // [{ group, featureId, key, ful
   the same feature inherits it, and a contradiction warns and keeps the first group. When the
   lowercased group and feature id are the same (`SCIZ` / `sciz`), the key path uses them only once
   (`sciz.bestiaire` instead of `sciz.sciz.bestiaire`).
-- **`type`** is `bool`, `text`, `number`, `password` or `list`. **`label`** is French and required
+- **`type`** is `bool`, `text`, `number`, `password`, `list` or `records`. **`label`** is French and required
   (the options page prints it as-is). **`default`** is optional and kept as given. **`hash`** is
   optional for `password` and forbidden otherwise: `md5`, `sha-1`, `sha-256` or `sha-512`. With it
   the page stores the hex digest of the typed plaintext instead of the plaintext; without it the
@@ -273,6 +273,13 @@ app.options.list();                             // [{ group, featureId, key, ful
 - **List options** declare either `oneOf` or `anyOf` (exactly one of the two), with a non-empty
   array of scalar choices. `oneOf` renders a single select and stores one choice; `anyOf` renders a
   multiple select and stores an array of choices. The optional `default` must match the mode.
+- **Record options** store an array of objects, e.g. repeated Bricol'Troll sources. The schema
+  declares a non-empty `fields` object of named `bool`, `text`, `number` or `password` fields,
+  each with a French `label`; an optional `default` must be an array. The options page renders
+  one row per record with `Ajouter` / `Supprimer` buttons, and saving normalises each record
+  through `app.options.set` (field defaults applied, `password` fields hashed with their `hash`
+  when set). A blank password field keeps that record's stored value through an internal
+  `{ keep }` marker; otherwise it stores an empty string. Record saves are asynchronous.
 - **`visible`** is an optional predicate: the options page skips the entry when it returns false.
   The developer-mode switch uses it to stay hidden from non-maintainers; `app.dev.enabled` also
   checks the maintainer id, so setting the stored key by hand changes nothing.
@@ -280,10 +287,10 @@ app.options.list();                             // [{ group, featureId, key, ful
   `<group>.<featureId>.<key>`, or `<group>.<key>` when group and feature id match; the `v2.` or
   `v2.<numTroll>.` prefix is the storage's job, never the caller's. `global` is kept for now; in
   practice most settings may end up per troll, and that decision waits for the first real case.
-- **No coercion layer.** Values keep their native JSON type (`bool`, `number`, `string`), and the
-  options page relies on native HTML inputs and validation: `type=number` with `step` and
-  `required`, `type=password`, `checkValidity()` / `reportValidity()`. `get` returns the stored
-  value or the default untouched.
+- **No coercion layer.** Values keep their native JSON type (`bool`, `number`, `string`, array
+  for list/records), and the options page relies on native HTML inputs and validation:
+  `type=number` with `step` and `required`, `type=password`, `checkValidity()` /
+  `reportValidity()`. `get` returns the stored value or the default untouched.
 - **Password options** render empty, with the placeholder `(inchangé)` when a value is already
   stored and `(vide)` when there is none; an empty value is never written by the page nor by
   `app.options.set`, so leaving the field untouched preserves the stored value. After a successful
@@ -293,9 +300,10 @@ app.options.list();                             // [{ group, featureId, key, ful
   that declares the option.
 - **Registration rejects** an unknown `type`, a missing `label`, an unknown `scope`, an invalid
   `group`, a `hash` on a non-password option, an unknown `hash` value,
-  a `list` without exactly one of `oneOf`/`anyOf`, empty or invalid choices or default, and a
-  duplicate canonical key path (so two registers producing the same lowercased path conflict),
-  each with a French warning; the first registration wins.
+  a `list` without exactly one of `oneOf`/`anyOf`, empty or invalid choices or default,
+  a `records` schema without valid fields, field names/types/labels/hashes or a non-array
+  default, and a duplicate canonical key path (so two registers producing the same lowercased
+  path conflict), each with a French warning; the first registration wins.
 - **`app.options` is the only writer.** A feature that calls `storage.set` on an option key
   bypasses defaults and the save path, so it must not.
 - **A per-troll read needs `NUM_TROLL`.** Before it is known (login page, logged out) the per-troll
@@ -779,13 +787,16 @@ line when they do not; within a row the label and its control always share one l
 label wraps instead of pushing the control down. On mobile each group header reuses the pack's
 list-entry look — border, white gradient, block padding — as inline styles, because that
 stylesheet is not always loaded. No redraw, no `overflow-x`, no footable. The
-control uses a native input type and the browser validates it. Edits only mark the row dirty; the
+control uses a native input type and the browser validates it. Repeatable `records` options sit on
+their own full-width line with a row per record and `Ajouter` / `Supprimer` buttons. Edits only
+mark the row dirty; the
 `Sauvegarder` button in the block header reuses the site's `button.btn[type=submit]` markup so its
 desktop and mobile styles apply, writes the pending fields, stays visible while a field is invalid
 or a write fails, and hides when nothing is pending. Saving is async: declared `hash` options
 await their digest before the row is cleared. A password field starts empty with the placeholder
 `(inchangé)` when a value is stored and `(vide)` otherwise; empty means “do not touch the stored
-value”.
+value”. For a record password, the placeholder and blank value are per row and refreshed after a
+successful save.
 
 Do not fix the schema metadata before a real option table exists.
 

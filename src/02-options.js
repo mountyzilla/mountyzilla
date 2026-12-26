@@ -11,10 +11,9 @@ function optionControlId(entry) {
     return `mz_opt_${entry.fullKey.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 }
 
-/** Native control for one declared option; the browser validates the input. */
-function createOptionControl(entry, value) {
-    const { type } = entry.schema;
-    const id = optionControlId(entry);
+/** Native control for one scalar schema; the browser validates the input. */
+function createValueControl(id, schema, value) {
+    const { type } = schema;
 
     if (type === 'bool') {
         const input = app.ui.el('input', {
@@ -42,11 +41,32 @@ function createOptionControl(entry, value) {
                 } : {}),
             },
         });
-        return {
+        const control = {
             id,
             node: input,
             read: () => type === 'number' ? input.valueAsNumber : input.value,
         };
+        if (type === 'password') {
+            control.reset = (stored) => {
+                input.value = '';
+                input.setAttribute('placeholder', stored ? '(inchangé)' : '(vide)');
+            };
+        }
+        return control;
+    }
+
+    return undefined;
+}
+
+let recordFieldUid = 0;
+
+/** Native control for one declared option; the browser validates the input. */
+function createOptionControl(entry, value, onChange) {
+    const { type } = entry.schema;
+    const id = optionControlId(entry);
+
+    if (type !== 'list' && type !== 'records') {
+        return createValueControl(id, entry.schema, value);
     }
 
     if (type === 'list') {
@@ -78,11 +98,127 @@ function createOptionControl(entry, value) {
         };
     }
 
-    return undefined;
+    // records: repeatable rows of declared fields.
+    const rows = app.ui.el('div', {
+        style: { display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0, width: '100%' },
+    });
+    const rowStates = [];
+    const addRow = (initial = {}) => {
+        const state = { fields: {} };
+        const line = app.ui.el('div', {
+            style: {
+                display: 'flex', alignItems: 'center', gap: '4px',
+                minWidth: 0, width: '100%',
+            },
+        });
+        const row = app.ui.el('div', {
+            style: {
+                display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 8px',
+                padding: '4px', border: '1px solid #ccc', minWidth: 0,
+                flex: '1 1 0', boxSizing: 'border-box',
+            },
+        });
+        for (const [name, field] of Object.entries(entry.schema.fields)) {
+            const initialValue = initial[name] ?? field.default;
+            const fieldControl = createValueControl(
+                `${id}_${++recordFieldUid}_${name}`, field, initialValue,
+            );
+            if (!fieldControl) continue;
+            let stored = field.type === 'password' ? (initialValue ?? '') : undefined;
+            state.fields[name] = {
+                field,
+                control: fieldControl,
+                getStored: () => stored,
+                setStored: (next) => { stored = next ?? ''; },
+            };
+            const fieldLabel = app.ui.el('label', {
+                attr: { for: fieldControl.id },
+                text: field.label,
+                style: { flex: '0 1 auto', minWidth: 0, overflowWrap: 'anywhere' },
+            });
+            const children = field.type === 'bool' ? [fieldControl.node, fieldLabel] : [fieldLabel, fieldControl.node];
+            row.append(app.ui.el('span', {
+                style: {
+                    display: 'flex', alignItems: 'center', gap: '4px 8px', minWidth: 0,
+                    flex: field.type === 'bool' ? '0 0 auto' : '1 1 16em',
+                },
+            }, children));
+        }
+        const remove = app.ui.el('button', {
+            class: 'mz-opt-records-action',
+            attr: {
+                type: 'button',
+                title: 'Supprimer cet enregistrement',
+                'aria-label': 'Supprimer cet enregistrement',
+            },
+            style: { flex: '0 0 auto' },
+            on: {
+                click: () => {
+                    line.remove();
+                    rowStates.splice(rowStates.indexOf(state), 1);
+                    onChange?.();
+                },
+            },
+        }, [app.ui.icon('input-x', { size: 18 })]);
+        line.append(remove, row);
+        state.node = line;
+        rowStates.push(state);
+        rows.append(line);
+    };
+    for (const record of Array.isArray(value) ? value : []) addRow(record);
+
+    const addButton = app.ui.el('button', {
+        class: 'mz-opt-records-action',
+        attr: {
+            type: 'button',
+            title: 'Ajouter un enregistrement',
+            'aria-label': 'Ajouter un enregistrement',
+        },
+        style: { flex: '0 0 auto' },
+        on: { click: () => { addRow(); onChange?.(); } },
+    }, [app.ui.icon('row-insert-bottom', { size: 18 })]);
+    const fieldset = app.ui.el('fieldset', {
+        style: {
+            border: 0, margin: 0, padding: 0, minWidth: 0, width: '100%', boxSizing: 'border-box',
+            display: 'flex', flexDirection: 'column', gap: '4px',
+        },
+    }, [rows]);
+    fieldset.id = id;
+
+    const control = {
+        id,
+        node: fieldset,
+        addButton,
+        read: () => rowStates.map((state) => {
+            const record = {};
+            for (const [name, info] of Object.entries(state.fields)) {
+                const valueRead = info.control.read();
+                if (info.field.type === 'password' && (valueRead === '' || valueRead === undefined || valueRead === null)) {
+                    const stored = info.getStored();
+                    record[name] = stored ? { keep: stored } : '';
+                } else {
+                    record[name] = valueRead;
+                }
+            }
+            return record;
+        }),
+        commit: (savedRecords) => {
+            rowStates.forEach((state, index) => {
+                for (const [name, info] of Object.entries(state.fields)) {
+                    if (info.field.type !== 'password') continue;
+                    const stored = savedRecords?.[index]?.[name] ?? '';
+                    info.setStored(stored);
+                    info.control.reset(stored);
+                }
+            });
+        },
+    };
+    return control;
 }
 
 function createOptionRow(entry, value, onDirty) {
-    const control = createOptionControl(entry, value);
+    let control;
+    control = createOptionControl(entry, value, () => onDirty(entry, control));
     if (!control) {
         app.log.warn(`Options : type inconnu (${entry.schema.type}) pour ${entry.fullKey}`);
         return undefined;
@@ -97,15 +233,25 @@ function createOptionRow(entry, value, onDirty) {
     control.node.addEventListener('input', () => onDirty(entry, control));
     control.node.addEventListener('change', () => onDirty(entry, control));
 
+    const records = entry.schema.type === 'records';
     // Checkboxes keep the box first; every other control follows its label.
-    const children = entry.schema.type === 'bool' ? [control.node, label] : [label, control.node];
+    const labelNodes = records
+        ? [app.ui.el('div', {
+            style: { display: 'flex', alignItems: 'center', gap: '4px 8px', minWidth: 0 },
+        }, [label, control.addButton])]
+        : [label];
+    const children = entry.schema.type === 'bool'
+        ? [control.node, label]
+        : [...labelNodes, control.node];
     const row = app.ui.el('div', {
         style: {
             display: 'flex',
-            alignItems: 'center',
+            flexDirection: records ? 'column' : 'row',
+            alignItems: records ? 'stretch' : 'center',
             gap: '4px 8px',
             padding: '4px 6px',
             minWidth: 0,
+            ...(records ? { gridColumn: '1 / -1' } : {}),
         },
     }, children);
 
@@ -164,7 +310,11 @@ function renderOptionsPage() {
                 }
                 try {
                     await app.options.set(entry.featureId, entry.key, control.read());
-                    if (entry.schema.type === 'password') control.node.value = '';
+                    if (entry.schema.type === 'password') {
+                        control.reset?.(app.options.get(entry.featureId, entry.key));
+                    } else if (entry.schema.type === 'records') {
+                        control.commit?.(app.options.get(entry.featureId, entry.key));
+                    }
                     pending.delete(fullKey);
                 } catch (exc) {
                     app.log.notify(`Option ${fullKey} : enregistrement impossible`, { exc });
@@ -229,7 +379,22 @@ function renderOptionsPage() {
     }, [
         // Native dropdowns ignore inline styles on <option>; the rule has to be a stylesheet.
         app.ui.el('style', {
-            text: '#opts select option:checked, #opts select option[selected] { background-color: var(--color-link); color: var(--color-link-hover); }',
+            text: `#opts select option:checked, #opts select option[selected] { background-color: var(--color-link); color: var(--color-link-hover); }
+#opts .mz-opt-records-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2px;
+    border: 0;
+    border-radius: 4px;
+    background: rgba(127, 127, 127, 0.1);
+    color: var(--color-link);
+    cursor: pointer;
+    opacity: 0.65;
+    transition: opacity 0.15s, background-color 0.15s;
+}
+#opts .mz-opt-records-action:hover { opacity: 1; background: rgba(127, 127, 127, 0.2); }
+#opts .mz-opt-records-action svg { display: block; }`,
         }),
         app.ui.el('input', { class: 'toggle', attr: { id: 'mz_inner_opts', type: 'checkbox', checked: '' } }),
         app.ui.el('label', {

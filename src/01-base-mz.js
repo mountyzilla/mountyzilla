@@ -12,7 +12,8 @@ const LOG_MIN_LEVEL = LOG_LEVELS.debug; // lower to LOG_LEVELS.debug while devel
 
 const PHASE = Object.freeze({ parse: 100, fetch: 200, render: 300, late: 400 });
 const GUARD_NAMES = Object.freeze(['troll', 'desktopOnly', 'optionEnabled', 'pageVersion']);
-const OPTION_TYPES = Object.freeze(['bool', 'text', 'number', 'password', 'list']);
+const OPTION_TYPES = Object.freeze(['bool', 'text', 'number', 'password', 'list', 'records']);
+const RECORD_FIELD_TYPES = Object.freeze(['bool', 'text', 'number', 'password']);
 const OPTION_SCOPES = Object.freeze(['global', 'troll']);
 const OPTION_HASHES = Object.freeze(['md5', 'sha-1', 'sha-256', 'sha-512']);
 // shortcut: optionEnabled/pageVersion are named but not implemented yet; their handlers are skipped.
@@ -171,6 +172,16 @@ function createPage() {
 // Copy each icon's path `d` data (or a list for multi-path icons) from its icon page SVG.
 const TABLER_ICONS = Object.freeze({
     script: 'M17 20h-11a3 3 0 0 1 0 -6h11a3 3 0 0 0 0 6h1a3 3 0 0 0 3 -3v-11a2 2 0 0 0 -2 -2h-10a2 2 0 0 0 -2 2v8',
+    'input-x': [
+        'M20 13v-4a2 2 0 0 0 -2 -2h-12a2 2 0 0 0 -2 2v5a2 2 0 0 0 2 2h7',
+        'M22 22l-5 -5',
+        'M17 22l5 -5',
+    ],
+    'row-insert-bottom': [
+        'M20 6v4a1 1 0 0 1 -1 1h-14a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1h14a1 1 0 0 1 1 1',
+        'M12 15l0 4',
+        'M14 17l-4 0',
+    ],
     'window-maximize': [
         'M3 17a1 1 0 0 1 1 -1h3a1 1 0 0 1 1 1v3a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1l0 -3',
         'M4 12v-6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-6',
@@ -616,6 +627,31 @@ function optionKeyPath(group, featureId, key) {
     return `${prefix}.${String(key).toLowerCase()}`;
 }
 
+/** Resolve record fields: apply defaults and hash passwords; `{ keep }` keeps a digest. */
+async function resolveRecordValues(schema, records) {
+    return Promise.all(records.map(async (record) => {
+        const resolved = {};
+        for (const [name, field] of Object.entries(schema.fields)) {
+            let value = record?.[name];
+            if (field.type === 'password') {
+                if (value !== null && typeof value === 'object' && typeof value.keep === 'string') {
+                    resolved[name] = value.keep;
+                } else if (value === undefined || value === null || value === '') {
+                    resolved[name] = '';
+                } else if (field.hash && typeof value === 'string') {
+                    resolved[name] = await hashHex(value, field.hash);
+                } else {
+                    resolved[name] = value;
+                }
+                continue;
+            }
+            if (value === undefined && field.default !== undefined) value = field.default;
+            resolved[name] = value;
+        }
+        return resolved;
+    }));
+}
+
 function createOptions(log, storage) {
     const entryOf = (featureId, key) => {
         const group = featureGroups.get(featureId) ?? 'divers';
@@ -640,6 +676,11 @@ function createOptions(log, storage) {
             // An empty password means "unchanged", here too: never erase the stored digest.
             if (entry.schema.type === 'password' && value === '') return undefined;
             const store = storeOf(entry.schema);
+            if (entry.schema.type === 'records') {
+                return resolveRecordValues(entry.schema, value).then((records) => {
+                    store.set(entry.fullKey, records);
+                });
+            }
             const algorithm = entry.schema.hash;
             // Plaintext in, hex digest stored; callers await the returned promise.
             if (algorithm && typeof value === 'string' && value !== '') {
@@ -729,6 +770,30 @@ function registerOption(group, featureId, key, schema) {
                 ? choices.includes(schema.default)
                 : Array.isArray(schema.default) && schema.default.every((choice) => choices.includes(choice));
             if (!validDefault) { reject('liste : valeur par défaut invalide'); return; }
+        }
+    }
+    if (schema.type === 'records') {
+        if (schema.fields === null || typeof schema.fields !== 'object' || Array.isArray(schema.fields)
+            || Object.keys(schema.fields).length === 0) {
+            reject('enregistrements : champs manquants');
+            return;
+        }
+        for (const [name, field] of Object.entries(schema.fields)) {
+            if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)) { reject(`enregistrements : nom de champ invalide (${name})`); return; }
+            if (field === null || typeof field !== 'object' || Array.isArray(field)) {
+                reject(`enregistrements : schéma de champ invalide (${name})`);
+                return;
+            }
+            if (!RECORD_FIELD_TYPES.includes(field.type)) { reject(`enregistrements : type de champ invalide (${name})`); return; }
+            if (typeof field.label !== 'string' || field.label === '') { reject(`enregistrements : label de champ manquant (${name})`); return; }
+            if (field.hash !== undefined) {
+                if (field.type !== 'password') { reject(`hachage réservé aux mots de passe (${name})`); return; }
+                if (!OPTION_HASHES.includes(field.hash)) { reject(`hachage inconnu (${name})`); return; }
+            }
+        }
+        if (schema.default !== undefined && !Array.isArray(schema.default)) {
+            reject('enregistrements : valeur par défaut invalide');
+            return;
         }
     }
     if (optionSchemas.has(fullKey)) { reject('clé déjà enregistrée'); return; }
