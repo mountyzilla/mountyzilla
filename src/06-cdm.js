@@ -1,5 +1,5 @@
 /** *****************************************************************************
- *  CdM: fetch monster caracs for the view rows and fill their `cdm` slot,
+ *  CdM: fetch monster caracs for the view rows and store them in `row.detail`,
  *  insert the collapsible CdM block on MonsterView, and send CdM messages.
  *******************************************************************************/
 
@@ -52,6 +52,14 @@ async function cdmRequest(rows) {
     });
 }
 
+/** CDM's timegmt is epoch seconds; enrich timestamps are milliseconds. */
+function cdmUpdatedAt(fiche) {
+    const raw = fiche?.timegmt;
+    if (raw === undefined || raw === null || raw === '') return undefined;
+    const ms = Number(raw) * 1000;
+    return Number.isFinite(ms) ? ms : undefined;
+}
+
 /** Apply matching fiches to every view row; returns the newly processed unique ids. */
 function cdmApplyFiches(model, monsters, unique, processed, data) {
     const fiches = new Map();
@@ -67,7 +75,13 @@ function cdmApplyFiches(model, monsters, unique, processed, data) {
     }
     for (const row of monsters) {
         const fiche = fiches.get(Number(row.id));
-        if (fiche) row.enrich.cdm = fiche;
+        if (!fiche) continue;
+        vueSetDetail(row, VUE_SOURCE_CDM, fiche);
+        vueMergeEnrich(row, {
+            source: VUE_SOURCE_CDM,
+            updatedAt: cdmUpdatedAt(fiche),
+            values: vueCdmValeurs(fiche),
+        });
     }
     vueRenderMonsters(model);
     vueExpose(model);

@@ -39,6 +39,23 @@ function scizRows(model, type) {
     return [...model.values()].filter((row) => row.type === type);
 }
 
+/** Canonical fields SCIZ's troll profile supplies; conflicts resolve by timestamp. */
+function scizTrollValues(troll) {
+    return {
+        pv: troll.pdv,
+        pvMax: troll.pdv_max,
+        pa: troll.pa,
+        dla: troll.dla,
+        fatigue: troll.fatigue,
+        concentration: troll.concentration,
+        camoufle: troll.camoufle === undefined ? undefined : Boolean(troll.camoufle),
+        invisible: troll.invisible === undefined ? undefined : Boolean(troll.invisible),
+        guildeId: troll.guilde_id,
+        guildeNom: troll.guilde_nom,
+        description: troll.caracs,
+    };
+}
+
 async function scizTrolls(model, jwt, selfId, includeSelf) {
     const data = await scizPost(jwt, 'hook/trolls', 'sciz.trolls');
     for (const troll of data.trolls ?? []) {
@@ -53,7 +70,12 @@ async function scizTrolls(model, jwt, selfId, includeSelf) {
             niveau: troll.niv,
             race: troll.race,
         });
-        row.enrich.caracs = troll;
+        vueSetDetail(row, VUE_SOURCE_SCIZ, troll);
+        vueMergeEnrich(row, {
+            source: VUE_SOURCE_SCIZ,
+            updatedAt: troll.last_profile_update_at,
+            values: scizTrollValues(troll),
+        });
     }
 }
 
@@ -66,7 +88,11 @@ async function scizBestiaire(model, jwt) {
     const found = new Set(data.bestiaire ?? []);
     for (const row of monsters) {
         const parsed = scizMonsterName(row.base.nom);
-        row.enrich.bestiaire = parsed ? found.has(`${parsed.name} ${parsed.age}`) : false;
+        vueMergeEnrich(row, {
+            source: VUE_SOURCE_SCIZ,
+            updatedAt: data.last_profile_update_at,
+            values: { bestiaire: parsed ? found.has(`${parsed.name} ${parsed.age}`) : false },
+        });
     }
 }
 
@@ -79,7 +105,7 @@ async function scizTreasures(model, jwt) {
     const byId = new Map((data.treasures ?? []).map((tresor) => [tresor.id, tresor]));
     for (const row of rows) {
         const tresor = byId.get(row.id);
-        if (tresor) row.enrich.caracs = tresor;
+        if (tresor) vueSetDetail(row, VUE_SOURCE_SCIZ, tresor);
     }
 }
 
@@ -92,7 +118,7 @@ async function scizMushrooms(model, jwt) {
     const byId = new Map((data.mushrooms ?? []).map((champignon) => [champignon.id, champignon]));
     for (const row of rows) {
         const champignon = byId.get(row.id);
-        if (champignon) row.enrich.caracs = champignon;
+        if (champignon) vueSetDetail(row, VUE_SOURCE_SCIZ, champignon);
     }
 }
 
@@ -115,7 +141,7 @@ async function scizTraps(model, jwt) {
             n: piege.pos_n,
         });
         if (!existed) row.scizHidden = true;
-        row.enrich.caracs = piege;
+        vueSetDetail(row, VUE_SOURCE_SCIZ, piege);
     }
 }
 
@@ -129,7 +155,7 @@ async function scizPortals(model, jwt) {
     const byId = new Map((data.portals ?? []).map((portail) => [portail.id, portail]));
     for (const row of rows) {
         const portail = byId.get(row.id);
-        if (portail) row.enrich.caracs = portail;
+        if (portail) vueSetDetail(row, VUE_SOURCE_SCIZ, portail);
     }
 }
 
@@ -415,16 +441,19 @@ function scizPrintPortal(portail) {
 }
 
 function scizPrintLieu(row) {
+    const detail = row.detail?.[VUE_SOURCE_SCIZ];
     return /Portail/.test(String(row.base.nom ?? ''))
-        ? scizPrintPortal(row.enrich.caracs)
-        : scizPrintTrap(row.enrich.caracs, row);
+        ? scizPrintPortal(detail)
+        : scizPrintTrap(detail, row);
 }
 
-function scizPrintTroll(t) {
-    const hasPv = t.pdv !== null && t.pdv !== undefined && t.pdv_max !== null && t.pdv_max !== undefined;
-    const percent = hasPv ? Math.min(100, t.pdv / t.pdv_max * 100) : -1;
+function scizPrintTroll(row) {
+    const pv = vueEnrichValue(row, 'pv');
+    const pvMax = vueEnrichValue(row, 'pvMax');
+    const hasPv = pv !== null && pv !== undefined && pvMax !== null && pvMax !== undefined;
+    const percent = hasPv ? Math.min(100, pv / pvMax * 100) : -1;
     const color = percent === -1 ? '#424242' : percent < 40 ? '#ff5252' : percent < 80 ? '#fb8c00' : '#4caf50';
-    const total = t.pdv_max === null || t.pdv_max === undefined ? '?' : t.pdv_max;
+    const total = pvMax === null || pvMax === undefined ? '?' : pvMax;
     const blockStyle = {
         display: 'inline-block',
         paddingLeft: '10px',
@@ -461,15 +490,16 @@ function scizPrintTroll(t) {
     ]);
     const nodes = [
         bar,
-        `${t.pdv} / ${total}`,
-        app.ui.el('div', { text: `DLA ${t.dla}`, style: blockStyle }),
-        app.ui.el('div', { text: `<= ${t.pa} PA`, style: blockStyle }),
-        app.ui.el('div', { text: `Fatigue ${String(t.fatigue).slice(-3)}`, style: blockStyle }),
-        app.ui.el('div', { text: `Conc ${String(t.concentration).slice(-2)}%`, style: blockStyle }),
+        `${pv} / ${total}`,
+        app.ui.el('div', { text: `DLA ${vueEnrichValue(row, 'dla')}`, style: blockStyle }),
+        app.ui.el('div', { text: `<= ${vueEnrichValue(row, 'pa')} PA`, style: blockStyle }),
+        app.ui.el('div', { text: `Fatigue ${String(vueEnrichValue(row, 'fatigue')).slice(-3)}`, style: blockStyle }),
+        app.ui.el('div', { text: `Conc ${String(vueEnrichValue(row, 'concentration')).slice(-2)}%`, style: blockStyle }),
     ];
-    if (t.caracs) {
+    const description = vueEnrichValue(row, 'description');
+    if (description) {
         nodes.push(app.ui.el('div', {
-            text: String(t.caracs),
+            text: String(description),
             style: { marginTop: '6px', fontSize: 'smaller', whiteSpace: 'pre-wrap' },
         }));
     }
@@ -529,7 +559,7 @@ async function scizOpenMonsterPopup(row, ctx, jwt) {
 
 function scizOpenTrollPopup(row) {
     const key = `sciz:trolls:${row.id}`;
-    const { body } = vueShowPopup(key, `[SCIZ] ${row.base.nom}`, [scizPrintTroll(row.enrich.caracs)]);
+    const { body } = vueShowPopup(key, `[SCIZ] ${row.base.nom}`, [scizPrintTroll(row)]);
     body.style.padding = '6px';
 }
 
@@ -632,7 +662,8 @@ function scizFillDist(td, row) {
 
 function scizFillRowCell(td, row, label) {
     const base = row.base ?? {};
-    const caracs = row.enrich?.caracs;
+    const guildeNom = vueEnrichValue(row, 'guildeNom');
+    const guildeId = vueEnrichValue(row, 'guildeId');
     switch (label) {
         case 'dist': scizFillDist(td, row); break;
         case 'ref':
@@ -651,12 +682,12 @@ function scizFillRowCell(td, row, label) {
             break;
         case 'guilde':
             if (row.type === 'trolls') {
-                const nom = base.guilde || caracs?.guilde_nom;
+                const nom = base.guilde || guildeNom;
                 if (nom) {
-                    if (caracs?.guilde_id) {
+                    if (guildeId) {
                         td.append(app.ui.el('a', {
                             text: String(nom),
-                            attr: { href: `javascript:PVG(${caracs.guilde_id})` },
+                            attr: { href: `javascript:PVG(${guildeId})` },
                         }));
                     } else {
                         td.textContent = String(nom);
@@ -713,7 +744,7 @@ function scizInsertMissingRows(model, type) {
     const tbody = table?.tBodies?.[0];
     if (!tbody) return;
     // Rows another source added (e.g. Bricol'Troll hors-vue) wait for SCIZ data before insertion.
-    for (const row of scizRows(model, type).filter((candidate) => !candidate.tr && candidate.enrich?.caracs)) {
+    for (const row of scizRows(model, type).filter((candidate) => !candidate.tr && candidate.detail?.[VUE_SOURCE_SCIZ])) {
         const tr = scizBuildRow(row, table);
         const next = scizRows(model, type)
             .filter((other) => other !== row && other.tr)
@@ -725,13 +756,14 @@ function scizInsertMissingRows(model, type) {
     }
 }
 
-function scizGuildNodes(caracs) {
-    const nom = caracs?.guilde_nom;
+function scizGuildNodes(row) {
+    const nom = vueEnrichValue(row, 'guildeNom');
     if (!nom) return undefined;
-    if (caracs.guilde_id) {
+    const guildeId = vueEnrichValue(row, 'guildeId');
+    if (guildeId) {
         return [app.ui.el('a', {
             text: String(nom),
-            attr: { href: `javascript:PVG(${caracs.guilde_id})` },
+            attr: { href: `javascript:PVG(${guildeId})` },
         })];
     }
     return [String(nom)];
@@ -817,8 +849,9 @@ function scizEnsureCell(row) {
 }
 
 function scizFormatInline(row) {
-    if (row.type === 'tresors') return scizPrintTreasure(row.enrich.caracs, row);
-    if (row.type === 'champignons') return scizPrintMushroom(row.enrich.caracs);
+    const detail = row.detail?.[VUE_SOURCE_SCIZ];
+    if (row.type === 'tresors') return scizPrintTreasure(detail, row);
+    if (row.type === 'champignons') return scizPrintMushroom(detail);
     if (row.type === 'lieux') return scizPrintLieu(row);
 }
 
@@ -836,7 +869,7 @@ function scizRenderView(model, jwt, ctx) {
 
     for (const type of ['monstres', 'trolls']) {
         const dataRows = scizRows(model, type).filter((row) => row.tr
-            && (type === 'monstres' ? row.enrich.bestiaire : row.enrich.caracs));
+            && (type === 'monstres' ? vueEnrichValue(row, 'bestiaire') : row.detail?.[VUE_SOURCE_SCIZ]));
         const rowTables = new Map();
         for (const row of dataRows) {
             const table = scizRowTable(row);
@@ -857,7 +890,7 @@ function scizRenderView(model, jwt, ctx) {
     }
 
     for (const row of rows) {
-        if (!row.tr || !row.enrich?.caracs) continue;
+        if (!row.tr || !row.detail?.[VUE_SOURCE_SCIZ]) continue;
         const table = scizRowTable(row);
         if (!table) continue;
         if (row.type === 'tresors' || row.type === 'champignons' || row.type === 'lieux') {
@@ -872,9 +905,9 @@ function scizRenderView(model, jwt, ctx) {
         if (row.type === 'trolls' && !row.base.guilde) {
             const columns = vueColumns(table);
             const guilde = columns?.guilde === undefined ? undefined : row.tr.cells[columns.guilde];
-            if (!guilde || !scizGuildNodes(row.enrich.caracs)) continue;
+            if (!guilde || !scizGuildNodes(row)) continue;
             scizCaptureCell(guilde);
-            inline.push({ cell: guilde, render: () => scizGuildNodes(row.enrich.caracs) });
+            inline.push({ cell: guilde, render: () => scizGuildNodes(row) });
             tables.add(table);
         }
     }
@@ -959,8 +992,8 @@ app.register({
 
             scizRenderView(model, jwt, ctx);
             const rows = [...model.values()];
-            const caracs = rows.filter((row) => row.enrich.caracs).length;
-            const bestiaire = rows.filter((row) => row.enrich.bestiaire).length;
+            const caracs = rows.filter((row) => row.detail?.[VUE_SOURCE_SCIZ]).length;
+            const bestiaire = rows.filter((row) => vueEnrichValue(row, 'bestiaire')).length;
             ctx.log.info(`SCIZ : ${caracs} fiche(s) de vue, ${bestiaire} monstre(s) au bestiaire`);
             vueExpose(model);
         },

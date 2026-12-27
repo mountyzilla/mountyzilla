@@ -593,51 +593,51 @@ This removes the v1 defect where the first IT response inserts a PV/PA column an
 response depends on arrival order.
 
 The row model lives in memory for the page load. The serializable projection described above for
-`v2.<troll>.vue` carries plain fields only; `original` and `enrich` nodes never leave the page.
+`v2.<troll>.vue` carries plain fields only; resolved enrichments and raw details never leave the
+page.
 
-Each row keeps only four things:
+Each row keeps:
 
 ```js
 row = {
   id,                              // stable identity, from MH
   base: { nom, guilde, x, y, n },  // MH values, authoritative
   tr,                              // MH row node, page-load only, never serialized
-  original: {                      // cell snapshots, taken at row creation
-    nom: eltTdNom.cloneNode(true),
-    guilde: eltTdGuilde.cloneNode(true),
+  enrich: {                        // resolved canonical fields, one cell per field
+    pv: { value: 104, updatedAt: 1766000000000, source: 'bt:<system>' },
+    pvMax: { value: 150, updatedAt: 1766000000000, source: 'bt:<system>' },
+    pa: { value: 2, updatedAt: 1766000000000, source: 'sciz' },
+    // ...
   },
-  enrich: { caracs: null, camo: null, pv: null, pa: null, cdm: null, bestiaire: null },  // one slot per source field
+  detail: {                        // raw source payloads for popups and links
+    sciz: {},
+    'mz:cdm': {},
+    'bt:<system>': {},
+  },
 };
 ```
 
 - **`tr` is the live MH row**, kept for rendering and dropped from `v2.<troll>.vue`. It is replaced on
   every extraction, so a MH re-render does not leave a detached node behind.
-- **`original` is cloned once, before anyone writes**, like v1's `saveHTMLNom` (Gowap/Gnu
-  grouping) and `SCIZ.t.name` (the SCIZ switch) — but per cell, not one string per feature. Clone
-  rather than `innerHTML`: no re-parsing, and the inline `href="javascript:PVT(id)"` survives.
-- **`enrich` has one slot per source field**, so two enrichers never write the same string. IT
-  writes `pv`, `pa`, `camo`; SCIZ writes `caracs` and `bestiaire`; CDM writes `cdm`. One writer
-  per field, so there is no precedence table and no timestamps.
+- **`enrich` is resolved on write** by `vueMergeEnrich(row, { source, updatedAt, values })`: fields
+  are stored as `{ value, updatedAt, source }` cells, newer timestamps win, missing/null values
+  are skipped, and equal timestamps prefer `sciz` (otherwise the first configured writer wins).
+  Bricol'Troll uses `updated_at`; SCIZ uses `last_profile_update_at`; both cover all data returned
+  by their source. CDM uses each fiche's `timegmt` (epoch seconds, converted to milliseconds) and
+  maps its combat/carac and trait fields to French canonical keys (`niveau`, `famille`, `pv`,
+  `attaque`, `esquive`, `degats`, `regeneration`, armures, `mm`, `rm`, `vue`, `duree`, `blessure`,
+  `pouvoir`, `porteePouvoir`, `attaquesParTour`, `attaqueMagique`, `attaqueDistance`, `vitesse`,
+  `equipement`, `sangFroid`, `bonusMalus`, `levite`, `voitCache`, `generationPhoenix`). SQL dates
+  such as `2026-12-27 20:07:43` are parsed as local time.
+- **`detail` keeps raw source payloads** keyed by `sciz`, `mz:cdm`, or `bt:<system>`; the same key
+  is stored in `enrich[field].source`. Source payloads outside the canonical fields (CDM `Mode`/
+  `nCdM`/`timegmt`, SCIZ treasures, mushrooms, traps, portals) are read from `detail`; canonical
+  display fields read `enrich`.
 - **`base` wins over every enricher.** An enricher fills an empty guild or name; it never
   overwrites a value MH already provided.
-
-Render is a pure function of `original` + `enrich` and never reads the DOM:
-
-```js
-function renderName(row) {
-  row.eltTdNom.replaceChildren(row.original.nom.cloneNode(true));
-  for (const node of Object.values(row.enrich)) if (node) row.eltTdNom.append(node);
-}
-```
-
-- **Patch, not redraw.** Each response calls `renderName` on the rows it touched. The table is
-  never rebuilt; late data is one cell write.
-- **Idempotent and order-independent.** Calling it twice yields the same cell, so two sources
-  arriving in any order compose instead of stacking.
-- **The switch is a slot clear.** "Show original" is `row.enrich.caracs = null; renderName(row)` —
-  v1's `SCIZ_SHOW_TROLLS` without a stored flag or a separate restore branch.
-- **No barrier.** Enrichers own their request cadence and write when they land. There is no
-  `SCIZ_done` / `tryCallMZCallbacks` counter and nothing waits for both sources.
+- **The view switch will be a global MZ toggle:** off restores MH's raw visual (no added columns,
+  no inline enrichments, no inserted rows) while keeping the model data; it replaces the current
+  SCIZ-only view switch.
 
 A row only one source knows (hors-vue trolls from IT, missing trolls from SCIZ) goes through the
 view's `upsert(id, base)`: the second source enriches the existing row instead of appending a
@@ -647,18 +647,21 @@ answers first.
 Bricol'Troll sources are the per-troll `tactique.bricol.sources` record option, each record
 holding `system`, `login`, MD5-hashed `password` and `showOffView` (off-view trolls). The
 `bricol/vue` fetch handler requests each configured source's `mz_json.php`, waits for all of
-them, then applies responses in option order so the first configured source wins per field: IT
-fills the `pv`, `pa` and `camo` slots of the model, and adds off-view trolls only when
-`showOffView` is set. No Bricol'Troll DOM rendering exists yet; the model is only updated and
-logged through `vueExpose`. SCIZ's missing-row insertion requires SCIZ data (`enrich.caracs`) so
-Bricol-only off-view rows are not inserted into the view.
+them, stores the raw payload under `detail['bt:<system>']`, and merges canonical `pv`, `pvMax`,
+`pa`, `dla`, `camoufle` and `invisible` fields with `updated_at` (newer wins; equal timestamps
+prefer `sciz`). It adds off-view trolls only when `showOffView` is set. No Bricol'Troll DOM
+rendering exists yet; the model is only updated and logged through `vueExpose`. SCIZ's
+missing-row insertion requires SCIZ data (`detail.sciz`) so Bricol-only off-view rows are not
+inserted into the view.
 
 Monsters are the one column addition: `vueRenderMonsters` inserts a `Niv.` cell before Ref,
-copies the Ref cell class and row background so diplomacy colours survive, and fills it from
-`enrich.cdm`. The text is coloured by CDM `Mode` (blue/purple/orange) and stays empty until CDM
-answers. Gowaps/Flous are skipped like v1's `nivMZ_no` and duplicate ids are requested once.
+copies the Ref cell class and row background so diplomacy colours survive, and fills it from the
+canonical `enrich.niveau` (raw `detail['mz:cdm']` as fallback). The text is coloured by CDM `Mode`
+(blue/purple/orange) from raw detail and stays empty until CDM answers. Gowaps/Flous are skipped
+like v1's `nivMZ_no` and duplicate ids are requested once.
 
-Clicking or tapping the level cell opens the shared fixed bottom-right popup built from `enrich.cdm`;
+Clicking or tapping the level cell opens the shared fixed bottom-right popup built from canonical
+enrich fields (with raw `detail['mz:cdm']` fallback for `MonsterView` and `Mode`/`nCdM`/`timegmt`);
 the ×, the header `h3`, or the same cell closes it (no timeout). The table drops v1's `CdM` row;
 the `Mode` sentence (`fondé sur …`) sits under it in `x-small` italic. The level row shows the
 estimated PX kill gain (from `v2.<troll>.profil.niveau`, or `? (visitez le profil privé)` without

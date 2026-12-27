@@ -51,30 +51,22 @@ function bricolBase(infos) {
     };
 }
 
-/** Apply one source's values; the first configured source wins for each field. */
+/** Store one source's payload and merge its canonical fields by timestamp. */
 function bricolApplyRow(row, infos, source) {
-    if (infos.pv !== undefined && row.enrich.pv === undefined) {
-        row.enrich.pv = {
+    const sourceKey = `bt:${source.system}`;
+    vueSetDetail(row, sourceKey, infos);
+    vueMergeEnrich(row, {
+        source: sourceKey,
+        updatedAt: infos.updated_at,
+        values: {
             pv: infos.pv,
-            pv_max: infos.pv_max,
-            updated_at: infos.updated_at,
-            system: source.system,
-        };
-    }
-    if (infos.pa !== undefined && row.enrich.pa === undefined) {
-        row.enrich.pa = {
+            pvMax: infos.pv_max,
             pa: infos.pa,
             dla: infos.dla,
-            system: source.system,
-        };
-    }
-    if (row.enrich.camo === undefined) {
-        row.enrich.camo = {
-            camoufle: Boolean(infos.camoufle),
-            invisible: Boolean(infos.invisible),
-            system: source.system,
-        };
-    }
+            camoufle: infos.camoufle === undefined ? undefined : Boolean(infos.camoufle),
+            invisible: infos.invisible === undefined ? undefined : Boolean(infos.invisible),
+        },
+    });
 }
 
 function bricolApply(model, results) {

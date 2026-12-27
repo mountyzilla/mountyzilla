@@ -6,6 +6,8 @@
 
 const VUE_TYPES = ['monstres', 'trolls', 'tresors', 'champignons', 'lieux', 'cenotaphes'];
 const VUE_SNAPSHOT_KEY = 'vue';
+const VUE_SOURCE_SCIZ = 'sciz';
+const VUE_SOURCE_CDM = 'mz:cdm';
 const VUE_RACES = { t: 'Tomawak', k: 'Kastar', d: 'Durakuir', s: 'Skrim', n: 'Nkrwapu', g: 'Darkling' };
 
 /** MH's JSON globals, when the userscript shares the page context. */
@@ -150,13 +152,66 @@ function vueUpsert(model, type, id, base) {
     const key = `${type}:${id}`;
     let row = model.get(key);
     if (!row) {
-        row = { id, type, base: base ?? {}, enrich: {} };
+        row = { id, type, base: base ?? {}, enrich: {}, detail: {} };
         model.set(key, row);
     }
+    if (!row.enrich) row.enrich = {};
+    if (!row.detail) row.detail = {};
     return row;
 }
 
-/** In-memory row model: MH's plain values plus one slot per enrichment source. */
+/** MH SQL dates are local time, like v1's SQLDateToObject; ISO offsets are honored. */
+function vueTimestamp(value) {
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (typeof value !== 'string' || value === '') return undefined;
+    const sql = value.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/);
+    if (sql) {
+        const [, year, month, day, hours, minutes, seconds] = sql;
+        const time = new Date(
+            Number(year), Number(month) - 1, Number(day),
+            Number(hours), Number(minutes), Number(seconds),
+        ).getTime();
+        return Number.isNaN(time) ? undefined : time;
+    }
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? undefined : parsed;
+}
+
+/** A newer source wins; equal timestamps prefer SCIZ, otherwise keep the first writer. */
+function vueEnrichWins(next, current) {
+    if (!current) return true;
+    if (next.updatedAt !== undefined || current.updatedAt !== undefined) {
+        if (next.updatedAt === undefined) return false;
+        if (current.updatedAt === undefined) return true;
+        if (next.updatedAt !== current.updatedAt) return next.updatedAt > current.updatedAt;
+    }
+    return next.source === VUE_SOURCE_SCIZ && current.source !== VUE_SOURCE_SCIZ;
+}
+
+/** Resolve enrichment fields on write into canonical `{ value, updatedAt, source }` cells. */
+function vueMergeEnrich(row, { source, updatedAt, values }) {
+    if (!row.enrich) row.enrich = {};
+    const at = vueTimestamp(updatedAt);
+    for (const [key, value] of Object.entries(values ?? {})) {
+        if (value === undefined || value === null) continue;
+        const current = row.enrich[key];
+        if (!vueEnrichWins({ source, updatedAt: at }, current)) continue;
+        row.enrich[key] = { value, updatedAt: at, source };
+    }
+}
+
+function vueEnrichValue(row, key) {
+    return row.enrich?.[key]?.value;
+}
+
+/** Keep raw source payloads out of `enrich`; they are looked up by detail key. */
+function vueSetDetail(row, source, payload) {
+    if (!row.detail) row.detail = {};
+    if (payload === undefined || payload === null) delete row.detail[source];
+    else row.detail[source] = payload;
+}
+
+/** In-memory row model: MH's plain values, resolved enrich fields, and raw source details. */
 function vueRowsUpdate(model, extractedRows, nodes) {
     for (const type of VUE_TYPES) {
         for (const { id, ...base } of extractedRows[type] ?? []) {
@@ -287,6 +342,51 @@ function vueKillPx(level, trollNiveau) {
     return Math.max(0, 10 + 3 * level - 2 * trollNiveau);
 }
 
+/** Map an MZ CdM fiche to canonical French enrichment fields. */
+function vueCdmValeurs(fiche) {
+    const flag = (value) => (value === undefined || value === null ? undefined : Boolean(value));
+    const cdm = fiche ?? {};
+    return {
+        niveau: cdm.niv,
+        famille: cdm.fam,
+        pouvoir: cdm.pouv,
+        porteePouvoir: cdm.portpouv,
+        pv: cdm.pv,
+        attaque: cdm.att,
+        esquive: cdm.esq,
+        degats: cdm.deg,
+        regeneration: cdm.reg,
+        armurePhysique: cdm.armP,
+        armureMagique: cdm.armM,
+        armure: cdm.arm,
+        mm: cdm.MM,
+        rm: cdm.RM,
+        vue: cdm.vue,
+        duree: cdm.duree,
+        blessure: cdm.bless,
+        attaquesParTour: cdm.nb_att,
+        attaqueMagique: flag(cdm.attm),
+        attaqueDistance: flag(cdm.attd),
+        vitesse: cdm.vit,
+        equipement: cdm.charg,
+        sangFroid: cdm.sangf,
+        bonusMalus: cdm.bm,
+        levite: flag(cdm.vole),
+        voitCache: flag(cdm.vlc),
+        generationPhoenix: cdm.gen,
+    };
+}
+
+/** Raw CDM values with resolved canonical cells overriding them when present. */
+function vueCdmResolved(cdm, row) {
+    const values = vueCdmValeurs(cdm);
+    if (!row?.enrich) return values;
+    for (const key of Object.keys(values)) {
+        if (row.enrich[key]) values[key] = row.enrich[key].value;
+    }
+    return values;
+}
+
 /** v1 `MZ_getPVsRestants`: remaining PV range from max PV and the wound percentage. */
 function vuePvsRestants(pv, bless) {
     if (bless == 95) return { min: 1, max: Math.floor(pv.max / 20) };
@@ -298,11 +398,11 @@ function vuePvsRestants(pv, bless) {
 }
 
 /** v1 `MZ_tab_carac_mkBlessureTexte`: wound, remaining PV, and the time of the CdM. */
-function vueBlessureText(cdm) {
-    if (cdm.bless === undefined || cdm.bless === null) return undefined;
-    let text = `${cdm.bless}%`;
-    if (cdm.bless > 0 && cdm.pv?.min && cdm.pv?.max) {
-        const rest = vuePvsRestants(cdm.pv, cdm.bless);
+function vueBlessureText(values, cdm) {
+    if (values.blessure === undefined || values.blessure === null) return undefined;
+    let text = `${values.blessure}%`;
+    if (values.blessure > 0 && values.pv?.min && values.pv?.max) {
+        const rest = vuePvsRestants(values.pv, values.blessure);
         text += ` (${rest.min}-${rest.max})`;
     }
     if (cdm.timegmt) text += ` le ${new Date(cdm.timegmt * 1000).toLocaleString('fr-FR')}`;
@@ -310,15 +410,15 @@ function vueBlessureText(cdm) {
 }
 
 /** Level cell plus estimated PX kill gain when the profile level is known. */
-function vueNiveauText(cdm) {
-    const level = vueMinMax(cdm.niv);
+function vueNiveauText(niveau) {
+    const level = vueMinMax(niveau);
     if (!level) return undefined;
     let trollNiveau;
     try { trollNiveau = app.storage.troll.get('profil')?.niveau; } catch { /* troll unknown */ }
     if (trollNiveau === undefined) return `${level} → ? (visitez le profil privé)`;
     const px = {
-        min: vueKillPx(cdm.niv?.min, trollNiveau),
-        max: vueKillPx(cdm.niv?.max, trollNiveau),
+        min: vueKillPx(niveau?.min, trollNiveau),
+        max: vueKillPx(niveau?.max, trollNiveau),
     };
     const gain = vueMinMax(px);
     return gain ? `${level} → ${gain} PX` : level;
@@ -472,7 +572,7 @@ function tactiqueChanceCritique(a, d, ba = 0, bd = 0) {
  * v1 `analyseTactique`: one row per troll attack plus the monster's, sorted by
  * damage, as [label, perfect dodge, hit, crit, damage, dodge mod, armour mod, mastery].
  */
-function tactiqueAttaques(cdm, caracs, talents, nom, dist) {
+function tactiqueAttaques(cdm, values, caracs, talents, nom, dist) {
     try {
         const { att, reg, attBmp, attBmm, mm, deg, degBmp, degBmm, vue, pvBase,
             esq, esqBonus, arm, armBmp, armBmm, vueBonus } = caracs;
@@ -488,61 +588,61 @@ function tactiqueAttaques(cdm, caracs, talents, nom, dist) {
         let degM = 0;
         let coeffSeuil = 0.95;
 
-        if (cdm.esq) {
-            if (cdm.esq.min != null && cdm.esq.max != null) {
-                esqM = Math.ceil((cdm.esq.min + cdm.esq.max) / 2);
-            } else if (cdm.esq.max != null) {
-                esqM = cdm.esq.max;
+        if (values.esquive) {
+            if (values.esquive.min != null && values.esquive.max != null) {
+                esqM = Math.ceil((values.esquive.min + values.esquive.max) / 2);
+            } else if (values.esquive.max != null) {
+                esqM = values.esquive.max;
                 modEsq = '<';
                 modArm = '<';
                 modMag = '<';
             }
         }
-        if (cdm.att) {
-            if (cdm.att.min != null && cdm.att.max != null) {
-                attM = Math.ceil((cdm.att.min + cdm.att.max) / 2);
-            } else if (cdm.att.max != null) {
-                attM = cdm.att.max;
+        if (values.attaque) {
+            if (values.attaque.min != null && values.attaque.max != null) {
+                attM = Math.ceil((values.attaque.min + values.attaque.max) / 2);
+            } else if (values.attaque.max != null) {
+                attM = values.attaque.max;
             }
         }
-        if (cdm.armM) {
-            if (cdm.armM.min != null && cdm.armM.max != null) {
-                armMMag = Math.ceil((cdm.armM.min + cdm.armM.max) / 2);
-            } else if (cdm.armM.max != null) {
-                armMMag = cdm.armM.max;
+        if (values.armureMagique) {
+            if (values.armureMagique.min != null && values.armureMagique.max != null) {
+                armMMag = Math.ceil((values.armureMagique.min + values.armureMagique.max) / 2);
+            } else if (values.armureMagique.max != null) {
+                armMMag = values.armureMagique.max;
                 modArm = '<';
             }
-            if (cdm.armP) {
-                if (cdm.armP.min != null && cdm.armP.max != null) {
-                    armMPhy = Math.ceil((cdm.armP.min + cdm.armP.max) / 2);
-                } else if (cdm.armP.max != null) {
-                    armMPhy = cdm.armP.max;
+            if (values.armurePhysique) {
+                if (values.armurePhysique.min != null && values.armurePhysique.max != null) {
+                    armMPhy = Math.ceil((values.armurePhysique.min + values.armurePhysique.max) / 2);
+                } else if (values.armurePhysique.max != null) {
+                    armMPhy = values.armurePhysique.max;
                     modArm = '<';
                 }
                 armMTot = armMMag + armMPhy;
             } else {
                 armMTot = armMMag;
             }
-        } else if (cdm.arm) {
-            if (cdm.arm.min != null && cdm.arm.max != null) {
-                armMTot = Math.ceil((cdm.arm.min + cdm.arm.max) / 2);
+        } else if (values.armure) {
+            if (values.armure.min != null && values.armure.max != null) {
+                armMTot = Math.ceil((values.armure.min + values.armure.max) / 2);
                 armMMag = armMTot; // worst case
-            } else if (cdm.arm.max != null) {
-                armMTot = cdm.arm.max;
+            } else if (values.armure.max != null) {
+                armMTot = values.armure.max;
                 armMMag = armMTot;
                 modArm = '<';
             }
         }
-        if (cdm.deg) {
-            if (cdm.deg.min != null && cdm.deg.max != null) {
-                degM = Math.ceil((cdm.deg.min + cdm.deg.max) / 2);
-            } else if (cdm.deg.max != null) {
-                degM = cdm.deg.max;
+        if (values.degats) {
+            if (values.degats.min != null && values.degats.max != null) {
+                degM = Math.ceil((values.degats.min + values.degats.max) / 2);
+            } else if (values.degats.max != null) {
+                degM = values.degats.max;
             }
         }
-        if (cdm.RM) {
-            if (cdm.RM.min != null && cdm.RM.max != null) {
-                const rmM = Math.ceil((cdm.RM.min + cdm.RM.max) / 2);
+        if (values.rm) {
+            if (values.rm.min != null && values.rm.max != null) {
+                const rmM = Math.ceil((values.rm.min + values.rm.max) / 2);
                 const v = rmM / mm;
                 const seuil = rmM < mm
                     ? Math.max(10, Math.floor(v * 50))
@@ -783,40 +883,41 @@ function vueTactiqueTable(attacks) {
 }
 
 /** Tactical analysis block for the shared CdM popup; empty when profile/caracs are missing. */
-function vueTactiqueNodes(cdm, row) {
+function vueTactiqueNodes(cdm, row, values = vueCdmResolved(cdm, row)) {
     const profile = tactiqueProfile();
     if (!profile) return [];
     const nom = row?.base?.nom ?? '';
     const dist = row ? scizDistance(row.base)?.dist : undefined;
-    const attacks = tactiqueAttaques(cdm, profile.caracs, profile.talents, nom, dist);
+    const attacks = tactiqueAttaques(cdm, values, profile.caracs, profile.talents, nom, dist);
     if (!attacks || attacks.length === 0) return [];
     return [vueTactiqueTable(attacks)];
 }
 
 function vueMonsterPopupBody(cdm, row) {
+    const values = vueCdmResolved(cdm, row);
     const rows = [
-        vueCdmRow('Niveau', vueNiveauText(cdm)),
-        vueCdmRow('Famille', cdm.fam),
-        vueCdmRow('Blessure', vueBlessureText(cdm)),
-        vueCdmMinMax('Points de Vie', cdm.pv, 'PV'),
-        vueCdmMinMax('Attaque', cdm.att, 'D6'),
-        vueCdmMinMax('Esquive', cdm.esq, 'D6'),
-        vueCdmMinMax('Dégâts', cdm.deg, 'D3'),
-        vueCdmMinMax('Régénération', cdm.reg, 'D3'),
-        vueCdmMinMax('Armure physique', cdm.armP),
-        vueCdmMinMax('Armure magique', cdm.armM),
-        vueMinMaxPresent(cdm.armP) || vueMinMaxPresent(cdm.armM) ? null : vueCdmMinMax('Armure totale', cdm.arm),
-        vueCdmMinMax('Vue', cdm.vue, 'Case(s)'),
-        vueCdmMinMax('MM', cdm.MM),
-        vueCdmMinMax('RM', cdm.RM),
-        vueCdmMinMax('Durée du tour', cdm.duree, 'heures'),
-        vueCdmRow('Pouvoir', cdm.pouv, vuePouvoirNodes),
+        vueCdmRow('Niveau', vueNiveauText(values.niveau)),
+        vueCdmRow('Famille', values.famille),
+        vueCdmRow('Blessure', vueBlessureText(values, cdm)),
+        vueCdmMinMax('Points de Vie', values.pv, 'PV'),
+        vueCdmMinMax('Attaque', values.attaque, 'D6'),
+        vueCdmMinMax('Esquive', values.esquive, 'D6'),
+        vueCdmMinMax('Dégâts', values.degats, 'D3'),
+        vueCdmMinMax('Régénération', values.regeneration, 'D3'),
+        vueCdmMinMax('Armure physique', values.armurePhysique),
+        vueCdmMinMax('Armure magique', values.armureMagique),
+        vueMinMaxPresent(values.armurePhysique) || vueMinMaxPresent(values.armureMagique) ? null : vueCdmMinMax('Armure totale', values.armure),
+        vueCdmMinMax('Vue', values.vue, 'Case(s)'),
+        vueCdmMinMax('MM', values.mm),
+        vueCdmMinMax('RM', values.rm),
+        vueCdmMinMax('Durée du tour', values.duree, 'heures'),
+        vueCdmRow('Pouvoir', values.pouvoir, vuePouvoirNodes),
     ].filter(Boolean);
     if (rows.length === 0) return [app.ui.el('div', { text: 'Aucune donnée de CdM.', style: { padding: '6px' } })];
     const nodes = [
         app.ui.el('table', { style: { width: '100%', borderCollapse: 'collapse', fontSize: 'smaller', lineHeight: '0.8' } }, rows),
     ];
-    const tactique = vueTactiqueNodes(cdm, row);
+    const tactique = vueTactiqueNodes(cdm, row, values);
     if (tactique.length > 0) {
         nodes.push(
             app.ui.el('div', {
@@ -918,7 +1019,7 @@ function vueShowPopup(key, title, bodyNodes) {
 function vueToggleMonsterPopup(row) {
     const key = `cdm:${row.type}:${row.id}`;
     if (vuePopupToggled(key)) return;
-    const cdm = row.enrich.cdm;
+    const cdm = row.detail?.[VUE_SOURCE_CDM];
     if (!cdm) return;
     vueShowPopup(key, `CdM de ${row.base.nom} (N° ${row.id})`, vueMonsterPopupBody(cdm, row));
 }
@@ -926,7 +1027,7 @@ function vueToggleMonsterPopup(row) {
 function vueRenderMonsterLevel(row) {
     const td = vueMonsterLevelCell(row);
     if (!td) return;
-    const cdm = row.enrich.cdm;
+    const cdm = row.detail?.[VUE_SOURCE_CDM];
     td.textContent = '';
     td.title = '';
     td.style.color = '';
@@ -934,14 +1035,14 @@ function vueRenderMonsterLevel(row) {
     td.onclick = null;
     if (!cdm) return;
 
-    const niv = cdm.niv;
-    if (niv?.max === -1 && cdm.Mode !== 'cdm') {
+    const niveau = vueEnrichValue(row, 'niveau') ?? cdm.niv;
+    if (niveau?.max === -1 && cdm.Mode !== 'cdm') {
         td.textContent = 'Var.';
         td.title = "Ce monstre est variable : pas d'information sans CdM.";
         return;
     }
-    td.textContent = vueMinMax(niv) || '?';
-    if (niv && niv.min !== undefined && niv.max !== undefined && niv.min > niv.max) td.style.color = 'red';
+    td.textContent = vueMinMax(niveau) || '?';
+    if (niveau && niveau.min !== undefined && niveau.max !== undefined && niveau.min > niveau.max) td.style.color = 'red';
     else if (VUE_CDM_COLORS[cdm.Mode]) td.style.color = VUE_CDM_COLORS[cdm.Mode];
     td.style.cursor = 'pointer';
     td.title = 'Cliquer pour afficher les CdM';
