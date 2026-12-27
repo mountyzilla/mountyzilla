@@ -662,12 +662,39 @@ function createOptions(log, storage) {
     };
 
     const storeOf = (schema) => schema.scope === 'troll' ? storage.troll : storage;
+    const recordKey = (entry, index) => `${entry.fullKey}.${index}`;
+    const recordCountKey = (entry) => `${entry.fullKey}.count`;
+    const recordCount = (store, entry) => {
+        const count = store.get(recordCountKey(entry));
+        return Number.isInteger(count) && count >= 0 ? count : 0;
+    };
+    const clearRecords = (store, entry) => {
+        const count = recordCount(store, entry);
+        for (let index = 1; index <= count; index++) store.remove(recordKey(entry, index));
+        store.remove(recordCountKey(entry));
+        // Old single-key record arrays (pre key-per-record) must not linger.
+        if (Array.isArray(store.get(entry.fullKey))) store.remove(entry.fullKey);
+    };
 
     const options = {
         get(featureId, key) {
             const entry = entryOf(featureId, key);
             if (!entry) return undefined;
-            const stored = storeOf(entry.schema).get(entry.fullKey);
+            const store = storeOf(entry.schema);
+            if (entry.schema.type === 'records') {
+                const legacy = store.get(entry.fullKey);
+                if (Array.isArray(legacy)) return legacy;
+                const count = store.get(recordCountKey(entry));
+                if (count === undefined) return entry.schema.default;
+                if (!Number.isInteger(count) || count < 0) return entry.schema.default;
+                const records = [];
+                for (let index = 1; index <= count; index++) {
+                    const record = store.get(recordKey(entry, index));
+                    if (record !== undefined) records.push(record);
+                }
+                return records;
+            }
+            const stored = store.get(entry.fullKey);
             return stored === undefined ? entry.schema.default : stored;
         },
         set(featureId, key, value) {
@@ -678,7 +705,14 @@ function createOptions(log, storage) {
             const store = storeOf(entry.schema);
             if (entry.schema.type === 'records') {
                 return resolveRecordValues(entry.schema, value).then((records) => {
-                    store.set(entry.fullKey, records);
+                    const previousCount = recordCount(store, entry);
+                    for (let index = records.length + 1; index <= previousCount; index++) {
+                        store.remove(recordKey(entry, index));
+                    }
+                    const legacy = store.get(entry.fullKey);
+                    if (Array.isArray(legacy)) store.remove(entry.fullKey);
+                    records.forEach((record, index) => store.set(recordKey(entry, index + 1), record));
+                    store.set(recordCountKey(entry), records.length);
                 });
             }
             const algorithm = entry.schema.hash;
@@ -692,7 +726,12 @@ function createOptions(log, storage) {
         remove(featureId, key) {
             const entry = entryOf(featureId, key);
             if (!entry) return;
-            storeOf(entry.schema).remove(entry.fullKey);
+            const store = storeOf(entry.schema);
+            if (entry.schema.type === 'records') {
+                clearRecords(store, entry);
+                return;
+            }
+            store.remove(entry.fullKey);
         },
         /** Registered schemas, for the options page renderer. */
         list() {

@@ -705,12 +705,39 @@ function createOptions(log, storage) {
     };
 
     const storeOf = (schema) => schema.scope === 'troll' ? storage.troll : storage;
+    const recordKey = (entry, index) => `${entry.fullKey}.${index}`;
+    const recordCountKey = (entry) => `${entry.fullKey}.count`;
+    const recordCount = (store, entry) => {
+        const count = store.get(recordCountKey(entry));
+        return Number.isInteger(count) && count >= 0 ? count : 0;
+    };
+    const clearRecords = (store, entry) => {
+        const count = recordCount(store, entry);
+        for (let index = 1; index <= count; index++) store.remove(recordKey(entry, index));
+        store.remove(recordCountKey(entry));
+        // Old single-key record arrays (pre key-per-record) must not linger.
+        if (Array.isArray(store.get(entry.fullKey))) store.remove(entry.fullKey);
+    };
 
     const options = {
         get(featureId, key) {
             const entry = entryOf(featureId, key);
             if (!entry) return undefined;
-            const stored = storeOf(entry.schema).get(entry.fullKey);
+            const store = storeOf(entry.schema);
+            if (entry.schema.type === 'records') {
+                const legacy = store.get(entry.fullKey);
+                if (Array.isArray(legacy)) return legacy;
+                const count = store.get(recordCountKey(entry));
+                if (count === undefined) return entry.schema.default;
+                if (!Number.isInteger(count) || count < 0) return entry.schema.default;
+                const records = [];
+                for (let index = 1; index <= count; index++) {
+                    const record = store.get(recordKey(entry, index));
+                    if (record !== undefined) records.push(record);
+                }
+                return records;
+            }
+            const stored = store.get(entry.fullKey);
             return stored === undefined ? entry.schema.default : stored;
         },
         set(featureId, key, value) {
@@ -721,7 +748,14 @@ function createOptions(log, storage) {
             const store = storeOf(entry.schema);
             if (entry.schema.type === 'records') {
                 return resolveRecordValues(entry.schema, value).then((records) => {
-                    store.set(entry.fullKey, records);
+                    const previousCount = recordCount(store, entry);
+                    for (let index = records.length + 1; index <= previousCount; index++) {
+                        store.remove(recordKey(entry, index));
+                    }
+                    const legacy = store.get(entry.fullKey);
+                    if (Array.isArray(legacy)) store.remove(entry.fullKey);
+                    records.forEach((record, index) => store.set(recordKey(entry, index + 1), record));
+                    store.set(recordCountKey(entry), records.length);
                 });
             }
             const algorithm = entry.schema.hash;
@@ -735,7 +769,12 @@ function createOptions(log, storage) {
         remove(featureId, key) {
             const entry = entryOf(featureId, key);
             if (!entry) return;
-            storeOf(entry.schema).remove(entry.fullKey);
+            const store = storeOf(entry.schema);
+            if (entry.schema.type === 'records') {
+                clearRecords(store, entry);
+                return;
+            }
+            store.remove(entry.fullKey);
         },
         /** Registered schemas, for the options page renderer. */
         list() {
@@ -5427,7 +5466,8 @@ function scizInsertMissingRows(model, type) {
     const table = document.getElementById(`VUE_${type}`);
     const tbody = table?.tBodies?.[0];
     if (!tbody) return;
-    for (const row of scizRows(model, type).filter((candidate) => !candidate.tr)) {
+    // Rows another source added (e.g. Bricol'Troll hors-vue) wait for SCIZ data before insertion.
+    for (const row of scizRows(model, type).filter((candidate) => !candidate.tr && candidate.enrich?.caracs)) {
         const tr = scizBuildRow(row, table);
         const next = scizRows(model, type)
             .filter((other) => other !== row && other.tr)
@@ -5734,6 +5774,177 @@ app.register({
             scope: 'troll',
         },
     },
+});
+/** *****************************************************************************
+ *  Bricol'Troll: fetch the configured tactical systems' troll data and put it
+ *  into the shared view row model. No view rendering yet.
+ *******************************************************************************/
+
+const BRICOL_URL = location.protocol === 'https:' ? 'https://it.mh.raistlin.fr/' : 'http://trolls.ratibus.net/';
+
+/** Configured sources with the fields required for a request, in option order. */
+function bricolSources() {
+    const sources = app.options.get('bricol', 'sources');
+    if (!Array.isArray(sources)) return [];
+    return sources
+        .filter((source) => typeof source?.system === 'string' && source.system.trim() !== ''
+            && typeof source.login === 'string' && source.login !== ''
+            && typeof source.password === 'string' && source.password !== '')
+        .map((source) => ({ ...source, system: source.system.trim() }));
+}
+
+function bricolUrl(source) {
+    const system = encodeURIComponent(source.system);
+    const login = encodeURIComponent(source.login);
+    const password = encodeURIComponent(source.password);
+    return `${BRICOL_URL}${system}/mz_json.php?login=${login}&password=${password}`;
+}
+
+async function bricolFetch(source) {
+    const data = await app.http.getJson(bricolUrl(source));
+    if (data?.error) return { source, error: String(data.error) };
+    const trolls = data?.data?.trolls;
+    if (!trolls || typeof trolls !== 'object') {
+        return { source, error: 'réponse sans données de trolls' };
+    }
+    return { source, trolls };
+}
+
+function bricolInt(value) {
+    const parsed = Number.parseInt(value, 10);
+    return Number.isNaN(parsed) ? undefined : parsed;
+}
+
+/** Base row for a troll only Bricol'Troll knows (off-view troll). */
+function bricolBase(infos) {
+    return {
+        nom: infos.nom ?? '',
+        x: bricolInt(infos.x),
+        y: bricolInt(infos.y),
+        n: bricolInt(infos.n),
+        guilde: infos.guilde ?? '',
+        niveau: bricolInt(infos.niveau),
+        race: infos.race ?? '',
+    };
+}
+
+/** Apply one source's values; the first configured source wins for each field. */
+function bricolApplyRow(row, infos, source) {
+    if (infos.pv !== undefined && row.enrich.pv === undefined) {
+        row.enrich.pv = {
+            pv: infos.pv,
+            pv_max: infos.pv_max,
+            updated_at: infos.updated_at,
+            system: source.system,
+        };
+    }
+    if (infos.pa !== undefined && row.enrich.pa === undefined) {
+        row.enrich.pa = {
+            pa: infos.pa,
+            dla: infos.dla,
+            system: source.system,
+        };
+    }
+    if (row.enrich.camo === undefined) {
+        row.enrich.camo = {
+            camoufle: Boolean(infos.camoufle),
+            invisible: Boolean(infos.invisible),
+            system: source.system,
+        };
+    }
+}
+
+function bricolApply(model, results) {
+    let matched = 0;
+    let added = 0;
+    for (const { source, trolls } of results) {
+        for (const [key, infos] of Object.entries(trolls)) {
+            if (!infos || typeof infos !== 'object') continue;
+            const id = bricolInt(infos.id ?? key);
+            if (id === undefined) continue;
+            let row = model.get(`trolls:${id}`);
+            if (!row) {
+                if (!source.showOffView) continue;
+                row = vueUpsert(model, 'trolls', id, bricolBase(infos));
+                added++;
+            }
+            matched++;
+            bricolApplyRow(row, infos, source);
+        }
+    }
+    return { matched, added };
+}
+
+async function bricolView(ctx) {
+    const sources = bricolSources();
+    if (sources.length === 0) {
+        ctx.log.debug("Bricol'Troll : aucune source configurée");
+        return;
+    }
+    if (!ctx.state.vueReady) return;
+    const model = await ctx.state.vueReady;
+
+    const settled = await Promise.allSettled(sources.map((source) => bricolFetch(source)));
+    const results = [];
+    settled.forEach((result, index) => {
+        const source = sources[index];
+        if (result.status === 'rejected') {
+            ctx.log.warn(`Bricol'Troll (${source.system}) en échec`, result.reason);
+            return;
+        }
+        if (result.value.error) {
+            ctx.log.warn(`Bricol'Troll (${source.system}) : ${result.value.error}`);
+            return;
+        }
+        results.push(result.value);
+    });
+
+    const { matched, added } = bricolApply(model, results);
+    ctx.log.info(`Bricol'Troll : ${results.length}/${sources.length} source(s), `
+        + `${matched} info(s) troll, ${added} troll(s) hors vue ajouté(s)`);
+    vueExpose(model);
+}
+
+app.register({
+    id: 'bricol',
+    group: 'tactique',
+    options: {
+        sources: {
+            type: 'records',
+            label: "Systèmes tactiques Bricol'Troll",
+            default: [],
+            scope: 'troll',
+            fields: {
+                system: {
+                    type: 'text',
+                    label: 'Nom du système',
+                },
+                login: {
+                    type: 'text',
+                    label: 'Login du compte',
+                },
+                password: {
+                    type: 'password',
+                    label: 'Mot de passe du compte',
+                    // v1-compatible MD5, like the other Bricol'Troll / v1 credentials.
+                    hash: 'md5',
+                },
+                showOffView: {
+                    type: 'bool',
+                    label: 'Afficher les Trõlls hors vue',
+                    default: false,
+                },
+            },
+        },
+    },
+    handlers: [{
+        id: 'bricol/vue',
+        match: (page) => page.is('MH_Play/Play_vue'),
+        phase: PHASE.fetch,
+        order: 20,
+        guards: ['troll'],
+        run: bricolView,
+    }],
 });
 /** *****************************************************************************
  *  Mouches: annotate MH's summary when present flies differ from its totals,

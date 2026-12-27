@@ -712,7 +712,8 @@ function scizInsertMissingRows(model, type) {
     const table = document.getElementById(`VUE_${type}`);
     const tbody = table?.tBodies?.[0];
     if (!tbody) return;
-    for (const row of scizRows(model, type).filter((candidate) => !candidate.tr)) {
+    // Rows another source added (e.g. Bricol'Troll hors-vue) wait for SCIZ data before insertion.
+    for (const row of scizRows(model, type).filter((candidate) => !candidate.tr && candidate.enrich?.caracs)) {
         const tr = scizBuildRow(row, table);
         const next = scizRows(model, type)
             .filter((other) => other !== row && other.tr)

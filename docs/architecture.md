@@ -116,9 +116,9 @@ registries and the `troll` handler), `02-options.js` (the options page), `03-pro
 caracs and position snapshot), `04-talents.js` (competence/spell totals and effects),
 `05-vue.js` (view snapshot `v2.<troll>.vue`, the base for the rest of the view features),
 `06-cdm.js` (CdM fetch/send and cache), `07-sciz.js` (SCIZ events and view data),
-`09-mouches.js` (flies accounting and detail toggle), `10-bonus-malus.js` (bonus/malus summary
-and fatigue BM), the opt-in `97-live-tests.js`, `98-dispatch.js` (dispatch) and
-`99-closure-close.js`; the build output is
+`08-bricoltroll.js` (Bricol'Troll sources and view model enrichment), `09-mouches.js` (flies
+accounting and detail toggle), `10-bonus-malus.js` (bonus/malus summary and fatigue BM), the
+opt-in `97-live-tests.js`, `98-dispatch.js` (dispatch) and `99-closure-close.js`; the build output is
 `mz.user.js`. The feature fragments above appear one at a time as each feature moves out of the v1
 monolith; the shell tail joins `98-dispatch.js` when that tail is written.
 
@@ -275,11 +275,16 @@ app.options.list();                             // [{ group, featureId, key, ful
   multiple select and stores an array of choices. The optional `default` must match the mode.
 - **Record options** store an array of objects, e.g. repeated Bricol'Troll sources. The schema
   declares a non-empty `fields` object of named `bool`, `text`, `number` or `password` fields,
-  each with a French `label`; an optional `default` must be an array. The options page renders
-  one row per record with `Ajouter` / `Supprimer` buttons, and saving normalises each record
-  through `app.options.set` (field defaults applied, `password` fields hashed with their `hash`
-  when set). A blank password field keeps that record's stored value through an internal
-  `{ keep }` marker; otherwise it stores an empty string. Record saves are asynchronous.
+  each with a French `label`; an optional `default` must be an array. Records are not merged into
+  one storage key: record `n` lives under `<fullKey>.<n>` (1-based), a `<fullKey>.count` key holds
+  the stored length (so a deliberately empty array is distinct from the default), and removing
+  records clears the now-unused keys. `app.options.get` still returns the assembled array and
+  `app.options.set` accepts one; an old single-key array is still read and is cleaned on the next
+  write. The options page renders one row per record with `Ajouter` / `Supprimer` icon buttons,
+  and saving normalises each record through `app.options.set` (field defaults applied,
+  `password` fields hashed with their `hash` when set). A blank password field keeps that
+  record's stored value through an internal `{ keep }` marker; otherwise it stores an empty
+  string. Record saves are asynchronous.
 - **`visible`** is an optional predicate: the options page skips the entry when it returns false.
   The developer-mode switch uses it to stay hidden from non-maintainers; `app.dev.enabled` also
   checks the maintainer id, so setting the stored key by hand changes nothing.
@@ -639,6 +644,15 @@ view's `upsert(id, base)`: the second source enriches the existing row instead o
 duplicate. Insert at the sorted position so the visible order does not depend on which server
 answers first.
 
+Bricol'Troll sources are the per-troll `tactique.bricol.sources` record option, each record
+holding `system`, `login`, MD5-hashed `password` and `showOffView` (off-view trolls). The
+`bricol/vue` fetch handler requests each configured source's `mz_json.php`, waits for all of
+them, then applies responses in option order so the first configured source wins per field: IT
+fills the `pv`, `pa` and `camo` slots of the model, and adds off-view trolls only when
+`showOffView` is set. No Bricol'Troll DOM rendering exists yet; the model is only updated and
+logged through `vueExpose`. SCIZ's missing-row insertion requires SCIZ data (`enrich.caracs`) so
+Bricol-only off-view rows are not inserted into the view.
+
 Monsters are the one column addition: `vueRenderMonsters` inserts a `Niv.` cell before Ref,
 copies the Ref cell class and row background so diplomacy colours survive, and fills it from
 `enrich.cdm`. The text is coloured by CDM `Mode` (blue/purple/orange) and stays empty until CDM
@@ -788,8 +802,9 @@ label wraps instead of pushing the control down. On mobile each group header reu
 list-entry look — border, white gradient, block padding — as inline styles, because that
 stylesheet is not always loaded. No redraw, no `overflow-x`, no footable. The
 control uses a native input type and the browser validates it. Repeatable `records` options sit on
-their own full-width line with a row per record and `Ajouter` / `Supprimer` buttons. Edits only
-mark the row dirty; the
+their own full-width line; the add icon (`row-insert-bottom`) sits next to the option label and
+each record has an `input-x` remove icon first in its line, outside the bordered field box. Edits
+only mark the row dirty; the
 `Sauvegarder` button in the block header reuses the site's `button.btn[type=submit]` markup so its
 desktop and mobile styles apply, writes the pending fields, stays visible while a field is invalid
 or a write fails, and hides when nothing is pending. Saving is async: declared `hash` options
