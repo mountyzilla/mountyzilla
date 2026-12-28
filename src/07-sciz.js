@@ -11,6 +11,7 @@ const SCIZ_VIEW_MAX_MUSHROOMS = 100;
 const SCIZ_SHOW_EVENTS_KEY = 'sciz.show_events';
 const SCIZ_SHOW_VIEW_KEY = 'sciz.show_view';
 const SCIZ_EVENT_STYLE_ID = 'mz-sciz-event-style';
+const SCIZ_LIFEBAR_STYLE_ID = 'mz-sciz-lifebar-style';
 const SCIZ_CELL_ORIGINALS = new WeakMap();
 const SCIZ_BESTIAIRE_TEXT = new WeakMap();
 
@@ -234,6 +235,17 @@ function scizEventStyle() {
     document.head.append(app.ui.el('style', { attr: { id: SCIZ_EVENT_STYLE_ID }, text: css }));
 }
 
+function scizLifebarStyle() {
+    if (document.getElementById(SCIZ_LIFEBAR_STYLE_ID)) return;
+    document.head.append(app.ui.el('link', {
+        attr: {
+            id: SCIZ_LIFEBAR_STYLE_ID,
+            rel: 'stylesheet',
+            href: '/mountyhall/libs/lifebar.css',
+        },
+    }));
+}
+
 /** Format a SCIZ event like v1: compact CdM details, linked beings. */
 function scizPrintEvent(event) {
     let message = String(event.message ?? '')
@@ -413,6 +425,15 @@ function scizPrintTreasure(tresor, row) {
     return parts.flatMap((node, index) => index ? [' ', node] : [node]);
 }
 
+function scizReplaceTreasureName(cell, row) {
+    const nom = String(row.detail?.[VUE_SOURCE_SCIZ]?.nom ?? '').trim();
+    if (!nom) return false;
+    const text = [...(cell?.childNodes ?? [])].find((node) => node.nodeType === 3 && node.textContent.trim());
+    if (!text || text.textContent.trim() === nom) return false;
+    text.textContent = nom;
+    return true;
+}
+
 function scizPrintMushroom(champignon) {
     return champignon.qualite ? [scizBold(champignon.qualite)] : [];
 }
@@ -451,8 +472,8 @@ function scizPrintTroll(row) {
     const pv = vueEnrichValue(row, 'pv');
     const pvMax = vueEnrichValue(row, 'pvMax');
     const hasPv = pv !== null && pv !== undefined && pvMax !== null && pvMax !== undefined;
-    const percent = hasPv ? Math.min(100, pv / pvMax * 100) : -1;
-    const color = percent === -1 ? '#424242' : percent < 40 ? '#ff5252' : percent < 80 ? '#fb8c00' : '#4caf50';
+    const percent = hasPv ? Math.min(100, Math.floor(pv / pvMax * 100)) : -1;
+    const lifeClass = percent === -1 ? 'barre-vie' : percent > 66 ? 'barre-vie full-vie' : percent > 33 ? 'barre-vie vie' : 'barre-vie vie-critique';
     const total = pvMax === null || pvMax === undefined ? '?' : pvMax;
     const blockStyle = {
         display: 'inline-block',
@@ -462,31 +483,18 @@ function scizPrintTroll(row) {
         whiteSpace: 'pre-wrap',
     };
     const bar = app.ui.el('div', {
-        style: {
-            display: 'inline-block',
-            width: '75px',
-            marginRight: '5px',
-        },
+        style: { width: '60px', maxWidth: '60px', margin: 'auto' },
     }, [
         app.ui.el('div', {
-            style: {
-                width: '100%',
-                backgroundColor: '#e0e0e0',
-                padding: '1px',
-                borderRadius: '1px',
-                boxShadow: 'inset 0 1px 3px rgba(0, 0, 0, .2)',
-            },
+            class: 'barre',
+            attr: percent === -1 ? {} : { title: `${percent}%` },
         }, [
-            app.ui.el('span', {
-                style: {
-                    display: 'block',
-                    height: '5px',
-                    borderRadius: '1px',
-                    backgroundColor: color,
-                    width: `${percent === -1 ? 0 : percent}%`,
-                },
+            app.ui.el('div', {
+                class: lifeClass,
+                style: { width: `${percent === -1 ? 0 : percent}%` },
             }),
         ]),
+        app.ui.el('div'),
     ]);
     const nodes = [
         bar,
@@ -558,6 +566,7 @@ async function scizOpenMonsterPopup(row, ctx, jwt) {
 }
 
 function scizOpenTrollPopup(row) {
+    scizLifebarStyle();
     const key = `sciz:trolls:${row.id}`;
     const { body } = vueShowPopup(key, `[SCIZ] ${row.base.nom}`, [scizPrintTroll(row)]);
     body.style.padding = '6px';
@@ -899,7 +908,7 @@ function scizRenderView(model, jwt, ctx) {
             if (!nom) continue;
             row.scizHiddenLabel = scizDetectHiddenLabel(row, nom);
             scizCaptureCell(nom);
-            inline.push({ cell: nom, render: () => scizFormatInline(row) });
+            inline.push({ cell: nom, row, render: () => scizFormatInline(row) });
             tables.add(table);
         }
         if (row.type === 'trolls' && !row.base.guilde) {
@@ -920,9 +929,14 @@ function scizRenderView(model, jwt, ctx) {
         }
         for (const entry of inline) {
             if (show) {
-                const nodes = [].concat(entry.render() ?? []);
-                if (nodes.length === 0) continue;
                 scizRestoreCell(entry.cell);
+                const renamed = entry.row?.type === 'tresors'
+                    && scizReplaceTreasureName(entry.cell, entry.row);
+                const nodes = [].concat(entry.render() ?? []);
+                if (nodes.length === 0) {
+                    if (!renamed) scizRestoreCell(entry.cell);
+                    continue;
+                }
                 const original = entry.cell.textContent.trim();
                 entry.cell.append(app.ui.el('span', {
                     style: { fontSize: 'smaller' },

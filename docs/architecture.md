@@ -708,9 +708,13 @@ SCIZ view data is the `sciz/vue` fetch handler on `MH_Play/Play_vue`. Monsters f
 bestiaire get a column after `Actions` on desktop (after `Dist.` on mobile), and trolls with SCIZ
 data get one after `Dist.`, with the SCIZ logo in `thead`; each enriched row has a Tabler `script`
 button opening the same bottom-right popup as CdM
-(bestiaire fetched on click for monsters, PV/DLA/PA/fatigue/concentration/caracs for trolls).
+(bestiaire fetched on click for monsters, PV/DLA/PA/fatigue/concentration/caracs for trolls; the
+troll PV bar uses MH's `.barre` / `.barre-vie` markup, 60 px wide, and injects `lifebar.css` once
+when the troll popup opens).
 Treasures and mushrooms (capped at 100), traps (missing ones inserted at their sorted position)
-and portals replace the name cell inline; an empty guild cell is filled from SCIZ. One 50 px SCIZ
+and portals replace the name cell inline (a treasure whose SCIZ name differs from MH's base name
+replaces that base name text while keeping MH's effect suffix); an empty guild cell is filled from
+SCIZ. One 50 px SCIZ
 logo toggles all SCIZ view insertion globally, like events, and stores `sciz.show_view` (`false`
 restores the MH cells, hides the column and rows only SCIZ knows). It is appended at the end of
 `<main>` on desktop; on mobile a 20 px icon is positioned immediately right of the footer's
