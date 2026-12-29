@@ -649,8 +649,9 @@ holding `system`, `login`, MD5-hashed `password` and `showOffView` (off-view tro
 `bricol/vue` fetch handler requests each configured source's `mz_json.php`, waits for all of
 them, stores the raw payload under `detail['bt:<system>']`, and merges canonical `pv`, `pvMax`,
 `pa`, `dla`, `camoufle` and `invisible` fields with `updated_at` (newer wins; equal timestamps
-prefer `sciz`). It adds off-view trolls only when `showOffView` is set. No Bricol'Troll DOM
-rendering exists yet; the model is only updated and logged through `vueExpose`. SCIZ's
+prefer `sciz`). It adds off-view trolls only when `showOffView` is set. After merging, the shared
+`vueRenderTrolls(model)` appends or refreshes the inline troll info in the name cell from canonical
+`enrich` fields; off-view rows without an MH DOM row stay in the model only. SCIZ's
 missing-row insertion requires SCIZ data (`detail.sciz`) so Bricol-only off-view rows are not
 inserted into the view.
 
@@ -710,7 +711,15 @@ data get one after `Dist.`, with the SCIZ logo in `thead`; each enriched row has
 button opening the same bottom-right popup as CdM
 (bestiaire fetched on click for monsters, PV/DLA/PA/fatigue/concentration/caracs for trolls; the
 troll PV bar uses MH's `.barre` / `.barre-vie` markup, 60 px wide, and injects `lifebar.css` once
-when the troll popup opens).
+when troll data is rendered inline or in the popup).
+Trolls also get inline info appended to the name cell after MH's name via the shared
+`vueRenderTrolls(model)` helper (also called by Bricol'Troll after its merge), built from canonical
+`enrich` fields with legacy-style inline-block chunks (a left border, margin and padding separate
+each block) so long content wraps cleanly on one or several lines: the MH PV bar with
+`pv/pvMax`, the Tabler `clock-play` icon with DLA formatted `dd/mm hh:mm`, a
+`circle-number-<pa>` icon (0-6, text fallback otherwise), and an `eye-dotted` icon when
+`invisible`/`camoufle` is set. The MH `.barre` gets an inline 5px height. Missing fields are
+skipped and re-rendering replaces the previous injected span instead of duplicating it.
 Treasures and mushrooms (capped at 100), traps (missing ones inserted at their sorted position)
 and portals replace the name cell inline (a treasure whose SCIZ name differs from MH's base name
 replaces that base name text while keeping MH's effect suffix); an empty guild cell is filled from

@@ -11,7 +11,6 @@ const SCIZ_VIEW_MAX_MUSHROOMS = 100;
 const SCIZ_SHOW_EVENTS_KEY = 'sciz.show_events';
 const SCIZ_SHOW_VIEW_KEY = 'sciz.show_view';
 const SCIZ_EVENT_STYLE_ID = 'mz-sciz-event-style';
-const SCIZ_LIFEBAR_STYLE_ID = 'mz-sciz-lifebar-style';
 const SCIZ_CELL_ORIGINALS = new WeakMap();
 const SCIZ_BESTIAIRE_TEXT = new WeakMap();
 
@@ -233,17 +232,6 @@ function scizEventStyle() {
     line-height: 1.45;
 }`;
     document.head.append(app.ui.el('style', { attr: { id: SCIZ_EVENT_STYLE_ID }, text: css }));
-}
-
-function scizLifebarStyle() {
-    if (document.getElementById(SCIZ_LIFEBAR_STYLE_ID)) return;
-    document.head.append(app.ui.el('link', {
-        attr: {
-            id: SCIZ_LIFEBAR_STYLE_ID,
-            rel: 'stylesheet',
-            href: '/mountyhall/libs/lifebar.css',
-        },
-    }));
 }
 
 /** Format a SCIZ event like v1: compact CdM details, linked beings. */
@@ -471,9 +459,6 @@ function scizPrintLieu(row) {
 function scizPrintTroll(row) {
     const pv = vueEnrichValue(row, 'pv');
     const pvMax = vueEnrichValue(row, 'pvMax');
-    const hasPv = pv !== null && pv !== undefined && pvMax !== null && pvMax !== undefined;
-    const percent = hasPv ? Math.min(100, Math.floor(pv / pvMax * 100)) : -1;
-    const lifeClass = percent === -1 ? 'barre-vie' : percent > 66 ? 'barre-vie full-vie' : percent > 33 ? 'barre-vie vie' : 'barre-vie vie-critique';
     const total = pvMax === null || pvMax === undefined ? '?' : pvMax;
     const blockStyle = {
         display: 'inline-block',
@@ -482,22 +467,8 @@ function scizPrintTroll(row) {
         borderLeft: '1px solid black',
         whiteSpace: 'pre-wrap',
     };
-    const bar = app.ui.el('div', {
-        style: { width: '60px', maxWidth: '60px', margin: 'auto' },
-    }, [
-        app.ui.el('div', {
-            class: 'barre',
-            attr: percent === -1 ? {} : { title: `${percent}%` },
-        }, [
-            app.ui.el('div', {
-                class: lifeClass,
-                style: { width: `${percent === -1 ? 0 : percent}%` },
-            }),
-        ]),
-        app.ui.el('div'),
-    ]);
     const nodes = [
-        bar,
+        vueTrollLifebar(pv, pvMax),
         `${pv} / ${total}`,
         app.ui.el('div', { text: `DLA ${vueEnrichValue(row, 'dla')}`, style: blockStyle }),
         app.ui.el('div', { text: `<= ${vueEnrichValue(row, 'pa')} PA`, style: blockStyle }),
@@ -566,7 +537,7 @@ async function scizOpenMonsterPopup(row, ctx, jwt) {
 }
 
 function scizOpenTrollPopup(row) {
-    scizLifebarStyle();
+    vueLifebarStyle();
     const key = `sciz:trolls:${row.id}`;
     const { body } = vueShowPopup(key, `[SCIZ] ${row.base.nom}`, [scizPrintTroll(row)]);
     body.style.padding = '6px';
@@ -899,9 +870,21 @@ function scizRenderView(model, jwt, ctx) {
     }
 
     for (const row of rows) {
-        if (!row.tr || !row.detail?.[VUE_SOURCE_SCIZ]) continue;
+        if (!row.tr) continue;
         const table = scizRowTable(row);
         if (!table) continue;
+        if (row.type === 'trolls') {
+            const columns = vueColumns(table);
+            const nom = columns?.nom === undefined ? undefined : row.tr.cells[columns.nom];
+            const nodes = vueTrollInlineNodes(row);
+            if (nom && nodes.length > 0) {
+                scizCaptureCell(nom);
+                inline.push({ cell: nom, append: true, render: () => nodes });
+                tables.add(table);
+                vueLifebarStyle();
+            }
+        }
+        if (!row.detail?.[VUE_SOURCE_SCIZ]) continue;
         if (row.type === 'tresors' || row.type === 'champignons' || row.type === 'lieux') {
             const columns = vueColumns(table);
             const nom = columns?.nom === undefined ? undefined : row.tr.cells[columns.nom];
@@ -937,10 +920,14 @@ function scizRenderView(model, jwt, ctx) {
                     if (!renamed) scizRestoreCell(entry.cell);
                     continue;
                 }
-                const original = entry.cell.textContent.trim();
+                if (entry.append) {
+                    entry.cell.append(...nodes);
+                    continue;
+                }
+                const hasText = entry.cell.textContent.trim() !== '';
                 entry.cell.append(app.ui.el('span', {
                     style: { fontSize: 'smaller' },
-                }, [original ? ' · ' : '', ...nodes]));
+                }, [hasText ? ' · ' : '', ...nodes]));
             } else scizRestoreCell(entry.cell);
         }
         for (const entry of switches) entry.img.style.opacity = show ? '1' : '0.5';
@@ -960,49 +947,49 @@ function scizRenderView(model, jwt, ctx) {
     apply(showSciz);
 }
 
-app.register({
-    id: 'sciz',
-    group: 'SCIZ',
-    handlers: [{
-        id: 'sciz/events',
-        match: (page) => page.is('View/PJView_Events')
-            || page.is('MH_Play/Play_news')
-            || page.is('MH_Play/Play_evenement')
-            || page.is('View/MonsterView'),
-        phase: PHASE.fetch,
-        order: 10,
-        guards: ['troll'],
-        run: scizEvents,
-    }, {
-        id: 'sciz/vue',
-        match: (page) => page.is('MH_Play/Play_vue'),
-        phase: PHASE.fetch,
-        order: 10,
-        guards: ['troll'],
-        async run(ctx) {
-            const jwt = app.options.get('sciz', 'jwt');
-            if (!jwt) {
-                ctx.log.debug('SCIZ : jeton absent, données non demandées');
-                return;
-            }
-            if (!ctx.state.vueReady) return;
-            const model = await ctx.state.vueReady;
+// app.register({
+//     id: 'sciz',
+//     group: 'SCIZ',
+//     handlers: [{
+//         id: 'sciz/events',
+//         match: (page) => page.is('View/PJView_Events')
+//             || page.is('MH_Play/Play_news')
+//             || page.is('MH_Play/Play_evenement')
+//             || page.is('View/MonsterView'),
+//         phase: PHASE.fetch,
+//         order: 10,
+//         guards: ['troll'],
+//         run: scizEvents,
+//     }, {
+//         id: 'sciz/vue',
+//         match: (page) => page.is('MH_Play/Play_vue'),
+//         phase: PHASE.fetch,
+//         order: 10,
+//         guards: ['troll'],
+//         async run(ctx) {
+//             const jwt = app.options.get('sciz', 'jwt');
+//             if (!jwt) {
+//                 ctx.log.debug('SCIZ : jeton absent, données non demandées');
+//                 return;
+//             }
+//             if (!ctx.state.vueReady) return;
+//             const model = await ctx.state.vueReady;
 
-            const enabled = (key) => app.options.get('sciz', key);
-            const tasks = [
-                enabled('trolls') && ['trolls', () => scizTrolls(model, jwt, ctx.numTroll, enabled('self'))],
-                enabled('bestiaire') && ['bestiaire', () => scizBestiaire(model, jwt)],
-                enabled('treasures') && ['trésors', () => scizTreasures(model, jwt)],
-                enabled('mushrooms') && ['champignons', () => scizMushrooms(model, jwt)],
-                enabled('traps') && ['pièges', () => scizTraps(model, jwt)],
-                enabled('portals') && ['portails', () => scizPortals(model, jwt)],
-            ].filter(Boolean);
-            const results = await Promise.allSettled(tasks.map(([, task]) => task(model, jwt)));
-            results.forEach((result, index) => {
-                if (result.status === 'rejected') {
-                    ctx.log.warn(`SCIZ : ${tasks[index][0]} en échec`, result.reason);
-                }
-            });
+//             const enabled = (key) => app.options.get('sciz', key);
+//             const tasks = [
+//                 enabled('trolls') && ['trolls', () => scizTrolls(model, jwt, ctx.numTroll, enabled('self'))],
+//                 enabled('bestiaire') && ['bestiaire', () => scizBestiaire(model, jwt)],
+//                 enabled('treasures') && ['trésors', () => scizTreasures(model, jwt)],
+//                 enabled('mushrooms') && ['champignons', () => scizMushrooms(model, jwt)],
+//                 enabled('traps') && ['pièges', () => scizTraps(model, jwt)],
+//                 enabled('portals') && ['portails', () => scizPortals(model, jwt)],
+//             ].filter(Boolean);
+//             const results = await Promise.allSettled(tasks.map(([, task]) => task(model, jwt)));
+//             results.forEach((result, index) => {
+//                 if (result.status === 'rejected') {
+//                     ctx.log.warn(`SCIZ : ${tasks[index][0]} en échec`, result.reason);
+//                 }
+//             });
 
 //             scizRenderView(model, jwt, ctx);
 //             const rows = [...model.values()];

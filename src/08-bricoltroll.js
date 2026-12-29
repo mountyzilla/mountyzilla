@@ -1,6 +1,6 @@
 /** *****************************************************************************
- *  Bricol'Troll: fetch the configured tactical systems' troll data and put it
- *  into the shared view row model. No view rendering yet.
+ *  Bricol'Troll: fetch the configured tactical systems' troll data into the
+ *  shared view row model and render the inline troll info from canonical fields.
  *******************************************************************************/
 
 const BRICOL_URL = location.protocol === 'https:' ? 'https://it.mh.raistlin.fr/' : 'http://trolls.ratibus.net/';
@@ -115,6 +115,7 @@ async function bricolView(ctx) {
     });
 
     const { matched, added } = bricolApply(model, results);
+    vueRenderTrolls(model);
     ctx.log.info(`Bricol'Troll : ${results.length}/${sources.length} source(s), `
         + `${matched} info(s) troll, ${added} troll(s) hors vue ajouté(s)`);
     vueExpose(model);

@@ -215,6 +215,55 @@ function createPage() {
 // Copy each icon's path `d` data (or a list for multi-path icons) from its icon page SVG.
 const TABLER_ICONS = Object.freeze({
     script: 'M17 20h-11a3 3 0 0 1 0 -6h11a3 3 0 0 0 0 6h1a3 3 0 0 0 3 -3v-11a2 2 0 0 0 -2 -2h-10a2 2 0 0 0 -2 2v8',
+    'clock-play': [
+        'M12 7v5l2 2',
+        'M17 22l5 -3l-5 -3l0 6',
+        'M13.017 20.943a9 9 0 1 1 7.831 -7.292',
+    ],
+    'eye-dotted': [
+        'M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0',
+        'M21 12h.01',
+        'M3 12h.01',
+        'M5 15h.01',
+        'M5 9h.01',
+        'M19 15h.01',
+        'M12 18h.01',
+        'M12 6h.01',
+        'M8 17h.01',
+        'M8 7h.01',
+        'M16 17h.01',
+        'M16 7h.01',
+        'M19 9h.01',
+    ],
+    'circle-number-0': [
+        'M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0',
+        'M10 10v4a2 2 0 1 0 4 0v-4a2 2 0 1 0 -4 0',
+    ],
+    'circle-number-1': [
+        'M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0',
+        'M10 10l2 -2v8',
+    ],
+    'circle-number-2': [
+        'M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0',
+        'M10 8h3a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 0 -1 1v2a1 1 0 0 0 1 1h3',
+    ],
+    'circle-number-3': [
+        'M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0',
+        'M10 9a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1',
+    ],
+    'circle-number-4': [
+        'M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0',
+        'M10 8v3a1 1 0 0 0 1 1h3',
+        'M14 8v8',
+    ],
+    'circle-number-5': [
+        'M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0',
+        'M10 15a1 1 0 0 0 1 1h2a1 1 0 0 0 1 -1v-2a1 1 0 0 0 -1 -1h-3v-4h4',
+    ],
+    'circle-number-6': [
+        'M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0',
+        'M14 9a1 1 0 0 0 -1 -1h-2a1 1 0 0 0 -1 1v6a1 1 0 0 0 1 1h2a1 1 0 0 0 1 -1v-2a1 1 0 0 0 -1 -1h-3',
+    ],
     'input-x': [
         'M20 13v-4a2 2 0 0 0 -2 -2h-12a2 2 0 0 0 -2 2v5a2 2 0 0 0 2 2h7',
         'M22 22l-5 -5',
@@ -3142,6 +3191,7 @@ const VUE_TYPES = ['monstres', 'trolls', 'tresors', 'champignons', 'lieux', 'cen
 const VUE_SNAPSHOT_KEY = 'vue';
 const VUE_SOURCE_SCIZ = 'sciz';
 const VUE_SOURCE_CDM = 'mz:cdm';
+const VUE_LIFEBAR_STYLE_ID = 'mz-vue-lifebar-style';
 const VUE_RACES = { t: 'Tomawak', k: 'Kastar', d: 'Durakuir', s: 'Skrim', n: 'Nkrwapu', g: 'Darkling' };
 
 /** MH's JSON globals, when the userscript shares the page context. */
@@ -4158,6 +4208,129 @@ function vueToggleMonsterPopup(row) {
     vueShowPopup(key, `CdM de ${row.base.nom} (N° ${row.id})`, vueMonsterPopupBody(cdm, row));
 }
 
+function vueLifebarStyle() {
+    if (document.getElementById(VUE_LIFEBAR_STYLE_ID)) return;
+    document.head.append(app.ui.el('link', {
+        attr: {
+            id: VUE_LIFEBAR_STYLE_ID,
+            rel: 'stylesheet',
+            href: '/mountyhall/libs/lifebar.css',
+        },
+    }));
+}
+
+function vueTrollLifebar(pv, pvMax) {
+    const hasPv = pv !== null && pv !== undefined && pvMax !== null && pvMax !== undefined;
+    const percent = hasPv && pvMax > 0 ? Math.min(100, Math.floor(pv / pvMax * 100)) : -1;
+    const lifeClass = percent === -1 ? 'barre-vie' : percent > 66 ? 'barre-vie full-vie' : percent > 33 ? 'barre-vie vie' : 'barre-vie vie-critique';
+    return app.ui.el('div', {
+        style: {
+            display: 'inline-block',
+            verticalAlign: 'middle',
+            width: '60px',
+            maxWidth: '60px',
+        },
+    }, [
+        app.ui.el('div', {
+            class: 'barre',
+            style: { height: '5px' },
+            attr: percent === -1 ? {} : { title: `${percent}%` },
+        }, [
+            app.ui.el('div', {
+                class: lifeClass,
+                style: { width: `${percent === -1 ? 0 : percent}%` },
+            }),
+        ]),
+        app.ui.el('div'),
+    ]);
+}
+
+/** DLA displayed as dd/mm hh:mm; SQL dates are local time, ISO offsets are honored. */
+function vueDlaText(value) {
+    if (value === undefined || value === null || value === '') return undefined;
+    const sql = String(value).match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+    if (sql) return `${sql[3]}/${sql[2]} ${sql[4]}:${sql[5]}`;
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+    const pad = (number) => String(number).padStart(2, '0');
+    return `${pad(date.getDate())}/${pad(date.getMonth() + 1)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function vueTrollInlineNodes(row) {
+    const pv = vueEnrichValue(row, 'pv');
+    const pvMax = vueEnrichValue(row, 'pvMax');
+    const dla = vueDlaText(vueEnrichValue(row, 'dla'));
+    const pa = vueEnrichValue(row, 'pa');
+    const hiddenLabels = [
+        vueEnrichValue(row, 'invisible') && 'Invisible',
+        vueEnrichValue(row, 'camoufle') && 'Camouflé',
+    ].filter(Boolean);
+    const baseStyle = { display: 'inline-block', verticalAlign: 'middle', whiteSpace: 'nowrap' };
+    const blockStyle = {
+        ...baseStyle,
+        paddingLeft: '10px',
+        marginLeft: '10px',
+        borderLeft: '1px solid black',
+    };
+    const chunks = [];
+    const addChunk = (children, attr) => {
+        const style = chunks.length === 0 ? baseStyle : blockStyle;
+        chunks.push(app.ui.el('span', { style, attr }, children));
+    };
+    if (pv !== null && pv !== undefined && pvMax !== null && pvMax !== undefined) {
+        addChunk([
+            vueTrollLifebar(pv, pvMax),
+            ` ${pv}/${pvMax}`,
+        ]);
+    }
+    if (dla !== undefined) {
+        const icon = app.ui.icon('clock-play', { size: 16, title: 'DLA' });
+        if (icon) icon.style.verticalAlign = 'middle';
+        addChunk([icon, ` ${dla}`]);
+    }
+    if (pa !== null && pa !== undefined) {
+        const count = Number(pa);
+        const icon = Number.isInteger(count) && count >= 0 && count <= 6
+            ? app.ui.icon(`circle-number-${count}`, { size: 18, title: `${pa} PA` })
+            : undefined;
+        if (icon) icon.style.verticalAlign = 'middle';
+        addChunk([icon ?? `${pa} PA`], icon ? undefined : { title: `${pa} PA` });
+    }
+    if (hiddenLabels.length > 0) {
+        const icon = app.ui.icon('eye-dotted', { size: 18, title: hiddenLabels.join(', ') });
+        if (icon) icon.style.verticalAlign = 'middle';
+        addChunk([icon], icon ? undefined : { title: hiddenLabels.join(', ') });
+    }
+    if (chunks.length === 0) return [];
+    return [app.ui.el('span', {
+        class: 'mz-vue-troll-inline',
+        style: {
+            display: 'inline-block',
+            verticalAlign: 'middle',
+            marginLeft: '4px',
+            maxWidth: '100%',
+            fontSize: app.ui.isDesktop ? 'inherit' : 'smaller',
+        },
+    }, chunks)];
+}
+
+/** Append or refresh canonical troll info in the name cell; independent of the data source. */
+function vueRenderTrolls(model) {
+    for (const row of model.values()) {
+        if (row.type !== 'trolls' || !row.tr) continue;
+        const table = row.tr.closest?.('table') ?? document.getElementById(`VUE_${row.type}`);
+        const columns = table ? vueColumns(table) : undefined;
+        const cell = columns?.nom === undefined ? undefined : row.tr.cells[columns.nom];
+        if (!cell) continue;
+        const existing = [...cell.children].find((node) => node.classList?.contains('mz-vue-troll-inline'));
+        if (existing) existing.remove();
+        const nodes = vueTrollInlineNodes(row);
+        if (nodes.length === 0) continue;
+        vueLifebarStyle();
+        cell.append(...nodes);
+    }
+}
+
 function vueRenderMonsterLevel(row) {
     const td = vueMonsterLevelCell(row);
     if (!td) return;
@@ -4880,7 +5053,6 @@ const SCIZ_VIEW_MAX_MUSHROOMS = 100;
 const SCIZ_SHOW_EVENTS_KEY = 'sciz.show_events';
 const SCIZ_SHOW_VIEW_KEY = 'sciz.show_view';
 const SCIZ_EVENT_STYLE_ID = 'mz-sciz-event-style';
-const SCIZ_LIFEBAR_STYLE_ID = 'mz-sciz-lifebar-style';
 const SCIZ_CELL_ORIGINALS = new WeakMap();
 const SCIZ_BESTIAIRE_TEXT = new WeakMap();
 
@@ -5102,17 +5274,6 @@ function scizEventStyle() {
     line-height: 1.45;
 }`;
     document.head.append(app.ui.el('style', { attr: { id: SCIZ_EVENT_STYLE_ID }, text: css }));
-}
-
-function scizLifebarStyle() {
-    if (document.getElementById(SCIZ_LIFEBAR_STYLE_ID)) return;
-    document.head.append(app.ui.el('link', {
-        attr: {
-            id: SCIZ_LIFEBAR_STYLE_ID,
-            rel: 'stylesheet',
-            href: '/mountyhall/libs/lifebar.css',
-        },
-    }));
 }
 
 /** Format a SCIZ event like v1: compact CdM details, linked beings. */
@@ -5340,9 +5501,6 @@ function scizPrintLieu(row) {
 function scizPrintTroll(row) {
     const pv = vueEnrichValue(row, 'pv');
     const pvMax = vueEnrichValue(row, 'pvMax');
-    const hasPv = pv !== null && pv !== undefined && pvMax !== null && pvMax !== undefined;
-    const percent = hasPv ? Math.min(100, Math.floor(pv / pvMax * 100)) : -1;
-    const lifeClass = percent === -1 ? 'barre-vie' : percent > 66 ? 'barre-vie full-vie' : percent > 33 ? 'barre-vie vie' : 'barre-vie vie-critique';
     const total = pvMax === null || pvMax === undefined ? '?' : pvMax;
     const blockStyle = {
         display: 'inline-block',
@@ -5351,22 +5509,8 @@ function scizPrintTroll(row) {
         borderLeft: '1px solid black',
         whiteSpace: 'pre-wrap',
     };
-    const bar = app.ui.el('div', {
-        style: { width: '60px', maxWidth: '60px', margin: 'auto' },
-    }, [
-        app.ui.el('div', {
-            class: 'barre',
-            attr: percent === -1 ? {} : { title: `${percent}%` },
-        }, [
-            app.ui.el('div', {
-                class: lifeClass,
-                style: { width: `${percent === -1 ? 0 : percent}%` },
-            }),
-        ]),
-        app.ui.el('div'),
-    ]);
     const nodes = [
-        bar,
+        vueTrollLifebar(pv, pvMax),
         `${pv} / ${total}`,
         app.ui.el('div', { text: `DLA ${vueEnrichValue(row, 'dla')}`, style: blockStyle }),
         app.ui.el('div', { text: `<= ${vueEnrichValue(row, 'pa')} PA`, style: blockStyle }),
@@ -5435,7 +5579,7 @@ async function scizOpenMonsterPopup(row, ctx, jwt) {
 }
 
 function scizOpenTrollPopup(row) {
-    scizLifebarStyle();
+    vueLifebarStyle();
     const key = `sciz:trolls:${row.id}`;
     const { body } = vueShowPopup(key, `[SCIZ] ${row.base.nom}`, [scizPrintTroll(row)]);
     body.style.padding = '6px';
@@ -5768,9 +5912,21 @@ function scizRenderView(model, jwt, ctx) {
     }
 
     for (const row of rows) {
-        if (!row.tr || !row.detail?.[VUE_SOURCE_SCIZ]) continue;
+        if (!row.tr) continue;
         const table = scizRowTable(row);
         if (!table) continue;
+        if (row.type === 'trolls') {
+            const columns = vueColumns(table);
+            const nom = columns?.nom === undefined ? undefined : row.tr.cells[columns.nom];
+            const nodes = vueTrollInlineNodes(row);
+            if (nom && nodes.length > 0) {
+                scizCaptureCell(nom);
+                inline.push({ cell: nom, append: true, render: () => nodes });
+                tables.add(table);
+                vueLifebarStyle();
+            }
+        }
+        if (!row.detail?.[VUE_SOURCE_SCIZ]) continue;
         if (row.type === 'tresors' || row.type === 'champignons' || row.type === 'lieux') {
             const columns = vueColumns(table);
             const nom = columns?.nom === undefined ? undefined : row.tr.cells[columns.nom];
@@ -5806,10 +5962,14 @@ function scizRenderView(model, jwt, ctx) {
                     if (!renamed) scizRestoreCell(entry.cell);
                     continue;
                 }
-                const original = entry.cell.textContent.trim();
+                if (entry.append) {
+                    entry.cell.append(...nodes);
+                    continue;
+                }
+                const hasText = entry.cell.textContent.trim() !== '';
                 entry.cell.append(app.ui.el('span', {
                     style: { fontSize: 'smaller' },
-                }, [original ? ' · ' : '', ...nodes]));
+                }, [hasText ? ' · ' : '', ...nodes]));
             } else scizRestoreCell(entry.cell);
         }
         for (const entry of switches) entry.img.style.opacity = show ? '1' : '0.5';
@@ -5829,117 +5989,117 @@ function scizRenderView(model, jwt, ctx) {
     apply(showSciz);
 }
 
-app.register({
-    id: 'sciz',
-    group: 'SCIZ',
-    handlers: [{
-        id: 'sciz/events',
-        match: (page) => page.is('View/PJView_Events')
-            || page.is('MH_Play/Play_news')
-            || page.is('MH_Play/Play_evenement')
-            || page.is('View/MonsterView'),
-        phase: PHASE.fetch,
-        order: 10,
-        guards: ['troll'],
-        run: scizEvents,
-    }, {
-        id: 'sciz/vue',
-        match: (page) => page.is('MH_Play/Play_vue'),
-        phase: PHASE.fetch,
-        order: 10,
-        guards: ['troll'],
-        async run(ctx) {
-            const jwt = app.options.get('sciz', 'jwt');
-            if (!jwt) {
-                ctx.log.debug('SCIZ : jeton absent, données non demandées');
-                return;
-            }
-            if (!ctx.state.vueReady) return;
-            const model = await ctx.state.vueReady;
+// app.register({
+//     id: 'sciz',
+//     group: 'SCIZ',
+//     handlers: [{
+//         id: 'sciz/events',
+//         match: (page) => page.is('View/PJView_Events')
+//             || page.is('MH_Play/Play_news')
+//             || page.is('MH_Play/Play_evenement')
+//             || page.is('View/MonsterView'),
+//         phase: PHASE.fetch,
+//         order: 10,
+//         guards: ['troll'],
+//         run: scizEvents,
+//     }, {
+//         id: 'sciz/vue',
+//         match: (page) => page.is('MH_Play/Play_vue'),
+//         phase: PHASE.fetch,
+//         order: 10,
+//         guards: ['troll'],
+//         async run(ctx) {
+//             const jwt = app.options.get('sciz', 'jwt');
+//             if (!jwt) {
+//                 ctx.log.debug('SCIZ : jeton absent, données non demandées');
+//                 return;
+//             }
+//             if (!ctx.state.vueReady) return;
+//             const model = await ctx.state.vueReady;
 
-            const enabled = (key) => app.options.get('sciz', key);
-            const tasks = [
-                enabled('trolls') && ['trolls', () => scizTrolls(model, jwt, ctx.numTroll, enabled('self'))],
-                enabled('bestiaire') && ['bestiaire', () => scizBestiaire(model, jwt)],
-                enabled('treasures') && ['trésors', () => scizTreasures(model, jwt)],
-                enabled('mushrooms') && ['champignons', () => scizMushrooms(model, jwt)],
-                enabled('traps') && ['pièges', () => scizTraps(model, jwt)],
-                enabled('portals') && ['portails', () => scizPortals(model, jwt)],
-            ].filter(Boolean);
-            const results = await Promise.allSettled(tasks.map(([, task]) => task(model, jwt)));
-            results.forEach((result, index) => {
-                if (result.status === 'rejected') {
-                    ctx.log.warn(`SCIZ : ${tasks[index][0]} en échec`, result.reason);
-                }
-            });
+//             const enabled = (key) => app.options.get('sciz', key);
+//             const tasks = [
+//                 enabled('trolls') && ['trolls', () => scizTrolls(model, jwt, ctx.numTroll, enabled('self'))],
+//                 enabled('bestiaire') && ['bestiaire', () => scizBestiaire(model, jwt)],
+//                 enabled('treasures') && ['trésors', () => scizTreasures(model, jwt)],
+//                 enabled('mushrooms') && ['champignons', () => scizMushrooms(model, jwt)],
+//                 enabled('traps') && ['pièges', () => scizTraps(model, jwt)],
+//                 enabled('portals') && ['portails', () => scizPortals(model, jwt)],
+//             ].filter(Boolean);
+//             const results = await Promise.allSettled(tasks.map(([, task]) => task(model, jwt)));
+//             results.forEach((result, index) => {
+//                 if (result.status === 'rejected') {
+//                     ctx.log.warn(`SCIZ : ${tasks[index][0]} en échec`, result.reason);
+//                 }
+//             });
 
-            scizRenderView(model, jwt, ctx);
-            const rows = [...model.values()];
-            const caracs = rows.filter((row) => row.detail?.[VUE_SOURCE_SCIZ]).length;
-            const bestiaire = rows.filter((row) => vueEnrichValue(row, 'bestiaire')).length;
-            ctx.log.info(`SCIZ : ${caracs} fiche(s) de vue, ${bestiaire} monstre(s) au bestiaire`);
-            vueExpose(model);
-        },
-    }],
-    options: {
-        jwt: {
-            type: 'password',
-            label: 'Jeton SCIZ (JWT)',
-            scope: 'troll',
-        },
-        events: {
-            type: 'bool',
-            label: 'Surcharger les événements',
-            default: true,
-            scope: 'troll',
-        },
-        bestiaire: {
-            type: 'bool',
-            label: 'Afficher les données du bestiaire',
-            default: true,
-            scope: 'troll',
-        },
-        treasures: {
-            type: 'bool',
-            label: 'Afficher les trésors identifiés',
-            default: true,
-            scope: 'troll',
-        },
-        mushrooms: {
-            type: 'bool',
-            label: 'Afficher les champignons identifiés',
-            default: true,
-            scope: 'troll',
-        },
-        trolls: {
-            type: 'bool',
-            label: 'Afficher les données des trolls',
-            default: true,
-            scope: 'troll',
-        },
-        self: {
-            type: 'bool',
-            label: "S'afficher soi-même",
-            default: true,
-            scope: 'troll',
-        },
-        traps: {
-            type: 'bool',
-            label: 'Afficher les pièges',
-            default: true,
-            scope: 'troll',
-        },
-        portals: {
-            type: 'bool',
-            label: 'Afficher les destinations de portails',
-            default: true,
-            scope: 'troll',
-        },
-    },
-});
+//             scizRenderView(model, jwt, ctx);
+//             const rows = [...model.values()];
+//             const caracs = rows.filter((row) => row.detail?.[VUE_SOURCE_SCIZ]).length;
+//             const bestiaire = rows.filter((row) => vueEnrichValue(row, 'bestiaire')).length;
+//             ctx.log.info(`SCIZ : ${caracs} fiche(s) de vue, ${bestiaire} monstre(s) au bestiaire`);
+//             vueExpose(model);
+//         },
+//     }],
+//     options: {
+//         jwt: {
+//             type: 'password',
+//             label: 'Jeton SCIZ (JWT)',
+//             scope: 'troll',
+//         },
+//         events: {
+//             type: 'bool',
+//             label: 'Surcharger les événements',
+//             default: true,
+//             scope: 'troll',
+//         },
+//         bestiaire: {
+//             type: 'bool',
+//             label: 'Afficher les données du bestiaire',
+//             default: true,
+//             scope: 'troll',
+//         },
+//         treasures: {
+//             type: 'bool',
+//             label: 'Afficher les trésors identifiés',
+//             default: true,
+//             scope: 'troll',
+//         },
+//         mushrooms: {
+//             type: 'bool',
+//             label: 'Afficher les champignons identifiés',
+//             default: true,
+//             scope: 'troll',
+//         },
+//         trolls: {
+//             type: 'bool',
+//             label: 'Afficher les données des trolls',
+//             default: true,
+//             scope: 'troll',
+//         },
+//         self: {
+//             type: 'bool',
+//             label: "S'afficher soi-même",
+//             default: true,
+//             scope: 'troll',
+//         },
+//         traps: {
+//             type: 'bool',
+//             label: 'Afficher les pièges',
+//             default: true,
+//             scope: 'troll',
+//         },
+//         portals: {
+//             type: 'bool',
+//             label: 'Afficher les destinations de portails',
+//             default: true,
+//             scope: 'troll',
+//         },
+//     },
+// });
 /** *****************************************************************************
- *  Bricol'Troll: fetch the configured tactical systems' troll data and put it
- *  into the shared view row model. No view rendering yet.
+ *  Bricol'Troll: fetch the configured tactical systems' troll data into the
+ *  shared view row model and render the inline troll info from canonical fields.
  *******************************************************************************/
 
 const BRICOL_URL = location.protocol === 'https:' ? 'https://it.mh.raistlin.fr/' : 'http://trolls.ratibus.net/';
@@ -6054,6 +6214,7 @@ async function bricolView(ctx) {
     });
 
     const { matched, added } = bricolApply(model, results);
+    vueRenderTrolls(model);
     ctx.log.info(`Bricol'Troll : ${results.length}/${sources.length} source(s), `
         + `${matched} info(s) troll, ${added} troll(s) hors vue ajouté(s)`);
     vueExpose(model);

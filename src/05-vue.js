@@ -8,6 +8,7 @@ const VUE_TYPES = ['monstres', 'trolls', 'tresors', 'champignons', 'lieux', 'cen
 const VUE_SNAPSHOT_KEY = 'vue';
 const VUE_SOURCE_SCIZ = 'sciz';
 const VUE_SOURCE_CDM = 'mz:cdm';
+const VUE_LIFEBAR_STYLE_ID = 'mz-vue-lifebar-style';
 const VUE_RACES = { t: 'Tomawak', k: 'Kastar', d: 'Durakuir', s: 'Skrim', n: 'Nkrwapu', g: 'Darkling' };
 
 /** MH's JSON globals, when the userscript shares the page context. */
@@ -1022,6 +1023,129 @@ function vueToggleMonsterPopup(row) {
     const cdm = row.detail?.[VUE_SOURCE_CDM];
     if (!cdm) return;
     vueShowPopup(key, `CdM de ${row.base.nom} (N° ${row.id})`, vueMonsterPopupBody(cdm, row));
+}
+
+function vueLifebarStyle() {
+    if (document.getElementById(VUE_LIFEBAR_STYLE_ID)) return;
+    document.head.append(app.ui.el('link', {
+        attr: {
+            id: VUE_LIFEBAR_STYLE_ID,
+            rel: 'stylesheet',
+            href: '/mountyhall/libs/lifebar.css',
+        },
+    }));
+}
+
+function vueTrollLifebar(pv, pvMax) {
+    const hasPv = pv !== null && pv !== undefined && pvMax !== null && pvMax !== undefined;
+    const percent = hasPv && pvMax > 0 ? Math.min(100, Math.floor(pv / pvMax * 100)) : -1;
+    const lifeClass = percent === -1 ? 'barre-vie' : percent > 66 ? 'barre-vie full-vie' : percent > 33 ? 'barre-vie vie' : 'barre-vie vie-critique';
+    return app.ui.el('div', {
+        style: {
+            display: 'inline-block',
+            verticalAlign: 'middle',
+            width: '60px',
+            maxWidth: '60px',
+        },
+    }, [
+        app.ui.el('div', {
+            class: 'barre',
+            style: { height: '5px' },
+            attr: percent === -1 ? {} : { title: `${percent}%` },
+        }, [
+            app.ui.el('div', {
+                class: lifeClass,
+                style: { width: `${percent === -1 ? 0 : percent}%` },
+            }),
+        ]),
+        app.ui.el('div'),
+    ]);
+}
+
+/** DLA displayed as dd/mm hh:mm; SQL dates are local time, ISO offsets are honored. */
+function vueDlaText(value) {
+    if (value === undefined || value === null || value === '') return undefined;
+    const sql = String(value).match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+    if (sql) return `${sql[3]}/${sql[2]} ${sql[4]}:${sql[5]}`;
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+    const pad = (number) => String(number).padStart(2, '0');
+    return `${pad(date.getDate())}/${pad(date.getMonth() + 1)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function vueTrollInlineNodes(row) {
+    const pv = vueEnrichValue(row, 'pv');
+    const pvMax = vueEnrichValue(row, 'pvMax');
+    const dla = vueDlaText(vueEnrichValue(row, 'dla'));
+    const pa = vueEnrichValue(row, 'pa');
+    const hiddenLabels = [
+        vueEnrichValue(row, 'invisible') && 'Invisible',
+        vueEnrichValue(row, 'camoufle') && 'Camouflé',
+    ].filter(Boolean);
+    const baseStyle = { display: 'inline-block', verticalAlign: 'middle', whiteSpace: 'nowrap' };
+    const blockStyle = {
+        ...baseStyle,
+        paddingLeft: '10px',
+        marginLeft: '10px',
+        borderLeft: '1px solid black',
+    };
+    const chunks = [];
+    const addChunk = (children, attr) => {
+        const style = chunks.length === 0 ? baseStyle : blockStyle;
+        chunks.push(app.ui.el('span', { style, attr }, children));
+    };
+    if (pv !== null && pv !== undefined && pvMax !== null && pvMax !== undefined) {
+        addChunk([
+            vueTrollLifebar(pv, pvMax),
+            ` ${pv}/${pvMax}`,
+        ]);
+    }
+    if (dla !== undefined) {
+        const icon = app.ui.icon('clock-play', { size: 16, title: 'DLA' });
+        if (icon) icon.style.verticalAlign = 'middle';
+        addChunk([icon, ` ${dla}`]);
+    }
+    if (pa !== null && pa !== undefined) {
+        const count = Number(pa);
+        const icon = Number.isInteger(count) && count >= 0 && count <= 6
+            ? app.ui.icon(`circle-number-${count}`, { size: 18, title: `${pa} PA` })
+            : undefined;
+        if (icon) icon.style.verticalAlign = 'middle';
+        addChunk([icon ?? `${pa} PA`], icon ? undefined : { title: `${pa} PA` });
+    }
+    if (hiddenLabels.length > 0) {
+        const icon = app.ui.icon('eye-dotted', { size: 18, title: hiddenLabels.join(', ') });
+        if (icon) icon.style.verticalAlign = 'middle';
+        addChunk([icon], icon ? undefined : { title: hiddenLabels.join(', ') });
+    }
+    if (chunks.length === 0) return [];
+    return [app.ui.el('span', {
+        class: 'mz-vue-troll-inline',
+        style: {
+            display: 'inline-block',
+            verticalAlign: 'middle',
+            marginLeft: '4px',
+            maxWidth: '100%',
+            fontSize: app.ui.isDesktop ? 'inherit' : 'smaller',
+        },
+    }, chunks)];
+}
+
+/** Append or refresh canonical troll info in the name cell; independent of the data source. */
+function vueRenderTrolls(model) {
+    for (const row of model.values()) {
+        if (row.type !== 'trolls' || !row.tr) continue;
+        const table = row.tr.closest?.('table') ?? document.getElementById(`VUE_${row.type}`);
+        const columns = table ? vueColumns(table) : undefined;
+        const cell = columns?.nom === undefined ? undefined : row.tr.cells[columns.nom];
+        if (!cell) continue;
+        const existing = [...cell.children].find((node) => node.classList?.contains('mz-vue-troll-inline'));
+        if (existing) existing.remove();
+        const nodes = vueTrollInlineNodes(row);
+        if (nodes.length === 0) continue;
+        vueLifebarStyle();
+        cell.append(...nodes);
+    }
 }
 
 function vueRenderMonsterLevel(row) {
