@@ -1004,67 +1004,67 @@ app.register({
                 }
             });
 
-            scizRenderView(model, jwt, ctx);
-            const rows = [...model.values()];
-            const caracs = rows.filter((row) => row.detail?.[VUE_SOURCE_SCIZ]).length;
-            const bestiaire = rows.filter((row) => vueEnrichValue(row, 'bestiaire')).length;
-            ctx.log.info(`SCIZ : ${caracs} fiche(s) de vue, ${bestiaire} monstre(s) au bestiaire`);
-            vueExpose(model);
-        },
-    }],
-    options: {
-        jwt: {
-            type: 'password',
-            label: 'Jeton SCIZ (JWT)',
-            scope: 'troll',
-        },
-        events: {
-            type: 'bool',
-            label: 'Surcharger les événements',
-            default: true,
-            scope: 'troll',
-        },
-        bestiaire: {
-            type: 'bool',
-            label: 'Afficher les données du bestiaire',
-            default: true,
-            scope: 'troll',
-        },
-        treasures: {
-            type: 'bool',
-            label: 'Afficher les trésors identifiés',
-            default: true,
-            scope: 'troll',
-        },
-        mushrooms: {
-            type: 'bool',
-            label: 'Afficher les champignons identifiés',
-            default: true,
-            scope: 'troll',
-        },
-        trolls: {
-            type: 'bool',
-            label: 'Afficher les données des trolls',
-            default: true,
-            scope: 'troll',
-        },
-        self: {
-            type: 'bool',
-            label: "S'afficher soi-même",
-            default: true,
-            scope: 'troll',
-        },
-        traps: {
-            type: 'bool',
-            label: 'Afficher les pièges',
-            default: true,
-            scope: 'troll',
-        },
-        portals: {
-            type: 'bool',
-            label: 'Afficher les destinations de portails',
-            default: true,
-            scope: 'troll',
-        },
-    },
-});
+//             scizRenderView(model, jwt, ctx);
+//             const rows = [...model.values()];
+//             const caracs = rows.filter((row) => row.detail?.[VUE_SOURCE_SCIZ]).length;
+//             const bestiaire = rows.filter((row) => vueEnrichValue(row, 'bestiaire')).length;
+//             ctx.log.info(`SCIZ : ${caracs} fiche(s) de vue, ${bestiaire} monstre(s) au bestiaire`);
+//             vueExpose(model);
+//         },
+//     }],
+//     options: {
+//         jwt: {
+//             type: 'password',
+//             label: 'Jeton SCIZ (JWT)',
+//             scope: 'troll',
+//         },
+//         events: {
+//             type: 'bool',
+//             label: 'Surcharger les événements',
+//             default: true,
+//             scope: 'troll',
+//         },
+//         bestiaire: {
+//             type: 'bool',
+//             label: 'Afficher les données du bestiaire',
+//             default: true,
+//             scope: 'troll',
+//         },
+//         treasures: {
+//             type: 'bool',
+//             label: 'Afficher les trésors identifiés',
+//             default: true,
+//             scope: 'troll',
+//         },
+//         mushrooms: {
+//             type: 'bool',
+//             label: 'Afficher les champignons identifiés',
+//             default: true,
+//             scope: 'troll',
+//         },
+//         trolls: {
+//             type: 'bool',
+//             label: 'Afficher les données des trolls',
+//             default: true,
+//             scope: 'troll',
+//         },
+//         self: {
+//             type: 'bool',
+//             label: "S'afficher soi-même",
+//             default: true,
+//             scope: 'troll',
+//         },
+//         traps: {
+//             type: 'bool',
+//             label: 'Afficher les pièges',
+//             default: true,
+//             scope: 'troll',
+//         },
+//         portals: {
+//             type: 'bool',
+//             label: 'Afficher les destinations de portails',
+//             default: true,
+//             scope: 'troll',
+//         },
+//     },
+// });
