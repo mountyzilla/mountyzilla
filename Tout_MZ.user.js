@@ -10,7 +10,7 @@
 // @exclude     *mh2.mh.raistlin.fr*
 // @exclude     *mhp.mh.raistlin.fr*
 // @exclude     *mzdev.mh.raistlin.fr*
-// @version     1.8.0
+// @version     1.8.1
 // @grant GM_getValue
 // @grant GM_deleteValue
 // @grant GM_setValue
@@ -36,7 +36,7 @@
  *  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA  *
  *******************************************************************************/
 
-var MZ_latest = '1.8.0';
+var MZ_latest = '1.8.1';
 var MZ_changeLog = [
     "V1.8.0 \t\t 31/12/2026",
     "	- Suppression de la partie SCIZ",
@@ -7129,7 +7129,7 @@ function traiterNouvelles() {
     let news = new Array();
     // gath: penser à insérer avant chaque news un espace insécable ' ' (<- ici)
     // pour l'affichage smartphone (solution de feignasse, mais solution !)
-    news.push(['2026-12-31', ' SCIZ prend sont indépendance. Pour bénéficier des beaux gadgets de SCIZ in-game, il faut vous abonner à la nouvelle extension SCIZ (Options - Général - Extensions)']);
+    news.push(['2026-12-31', ' SCIZ prend son indépendance. Pour bénéficier des beaux gadgets de SCIZ in-game, il faut vous abonner à la nouvelle extension SCIZ (Options - Général - Extensions)']);
     let d2 = new Date();
     if (d2.getMonth() == 0 && d2.getDate() < 10) {
         news.push([new Date(d2.getFullYear(), 0, 1), ` MZ vous souhaite bonne chasse pour ${d2.getFullYear()}`]);
